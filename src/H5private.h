@@ -244,6 +244,20 @@
 #       define H5_ATTR_THREAD_ANNOT(X) /*void*/
 #  endif
 
+/* Compile a function for several levels of the x86-64 instruction set (the
+ * baseline, AVX2 and AVX-512), the best one the processor supports being
+ * chosen when the library is loaded. Only for the inner loops of data
+ * filters and conversions, which the compiler vectorizes better with the
+ * wider instruction sets; they must give the same results at every level
+ * (so must contain no floating-point multiply-adds the compiler could fuse).
+ * Needs the GNU indirect functions of glibc. */
+#  if defined(__x86_64__) && defined(__linux__) && defined(__GLIBC__) && !defined(__INTEL_COMPILER) &&           \
+      ((defined(__clang__) && __clang_major__ >= 14) || (!defined(__clang__) && __GNUC__ >= 12))
+#       define H5_ATTR_TARGET_CLONES __attribute__((target_clones("default", "arch=x86-64-v3", "arch=x86-64-v4")))
+#  else
+#       define H5_ATTR_TARGET_CLONES /*void*/
+#  endif
+
 #else
 #   define H5_ATTR_FORMAT(X, Y, Z) /*void*/
 #   define H5_ATTR_UNUSED          /*void*/
@@ -258,6 +272,7 @@
 #   define H5_ATTR_MALLOC          /*void*/
 #   define H5_ATTR_NO_OPTIMIZE     /*void*/
 #   define H5_ATTR_THREAD_ANNOT(X) /*void*/
+#   define H5_ATTR_TARGET_CLONES   /*void*/
 #endif
 /* clang-format on */
 

@@ -106,7 +106,7 @@ done:
  *
  *-------------------------------------------------------------------------
  */
-static size_t
+H5_ATTR_TARGET_CLONES static size_t
 H5Z__filter_shuffle(unsigned flags, size_t cd_nelmts, const unsigned cd_values[], size_t nbytes,
                     size_t *buf_size, void **buf)
 {
@@ -148,7 +148,35 @@ H5Z__filter_shuffle(unsigned flags, size_t cd_nelmts, const unsigned cd_values[]
             _src = (unsigned char *)(*buf);
 
             /* Input; unshuffle */
-            for (i = 0; i < bytesoftype; i++) {
+            if (bytesoftype == 2 || bytesoftype == 4 || bytesoftype == 8) {
+                /* The common sizes: each element gathered from the byte planes at
+                 * once, which the compiler can vectorize */
+                const unsigned char *planes = _src;
+                unsigned char       *out    = (unsigned char *)dest;
+
+#define H5Z_UNSHUFFLE(N)                                                                                     \
+    for (size_t e = 0; e < numofelements; e++)                                                               \
+        for (size_t b = 0; b < (N); b++)                                                                     \
+            out[e * (N) + b] = planes[b * numofelements + e];
+                if (bytesoftype == 2) {
+                    H5Z_UNSHUFFLE(2)
+                }
+                else if (bytesoftype == 4) {
+                    H5Z_UNSHUFFLE(4)
+                }
+                else {
+                    H5Z_UNSHUFFLE(8)
+                }
+#undef H5Z_UNSHUFFLE
+
+                /* Point both at the leftover bytes, as the general loop below leaves them */
+                _src += bytesoftype * numofelements;
+                _dest = out + bytesoftype * numofelements + (bytesoftype - 1);
+                i     = bytesoftype; /* (skips the general loop) */
+            }
+            else
+                i = 0;
+            for (; i < bytesoftype; i++) {
                 _dest = ((unsigned char *)dest) + i;
 #define DUFF_GUTS                                                                                            \
     *_dest = *_src++;                                                                                        \

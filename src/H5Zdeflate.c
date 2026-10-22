@@ -25,6 +25,9 @@
 #if defined(H5_ZLIB_HEADER)
 #include H5_ZLIB_HEADER /* "zlib.h" */
 #endif
+#ifdef H5_HAVE_LIBDEFLATE_H
+#include <libdeflate.h>
+#endif
 
 /* Local function prototypes */
 static size_t H5Z__filter_deflate(unsigned flags, size_t cd_nelmts, const unsigned cd_values[], size_t nbytes,
@@ -76,6 +79,44 @@ H5Z__filter_deflate(unsigned flags, size_t cd_nelmts, const unsigned cd_values[]
 
     if (flags & H5Z_FLAG_REVERSE) {
         /* Input; uncompress */
+#ifdef H5_HAVE_LIBDEFLATE_H
+        /* Decompress the whole buffer at once with libdeflate. The output size is
+         * not recorded, so start from the size of the buffer the data came in
+         * (when reading a chunk, at least the size of the unfiltered chunk) and
+         * grow it if that is too small. Like zlib, libdeflate verifies the
+         * stream's checksum and ignores anything after the end of the stream. */
+        struct libdeflate_decompressor *decompressor;
+        enum libdeflate_result          result;
+        size_t                          nalloc = MAX(*buf_size, nbytes);
+        size_t                          nin = 0, nout = 0;
+
+        if (NULL == (decompressor = libdeflate_alloc_decompressor()))
+            HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, 0, "memory allocation failed for deflate uncompression");
+        for (;;) {
+            if (NULL == (outbuf = H5MM_malloc(nalloc))) {
+                libdeflate_free_decompressor(decompressor);
+                HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, 0,
+                            "memory allocation failed for deflate uncompression");
+            }
+            result = libdeflate_zlib_decompress_ex(decompressor, *buf, nbytes, outbuf, nalloc, &nin, &nout);
+            if (result != LIBDEFLATE_INSUFFICIENT_SPACE || nalloc > SIZE_MAX / 2)
+                break;
+            outbuf = H5MM_xfree(outbuf);
+            nalloc *= 2;
+        }
+        libdeflate_free_decompressor(decompressor);
+        if (result != LIBDEFLATE_SUCCESS)
+            HGOTO_ERROR(H5E_PLINE, H5E_CANTINIT, 0, "inflate() failed");
+
+        /* Free the input buffer */
+        H5MM_xfree(*buf);
+
+        /* Set return values */
+        *buf      = outbuf;
+        outbuf    = NULL;
+        *buf_size = nalloc;
+        ret_value = nout;
+#else
 #if defined(H5_HAVE_ZLIBNG_H)
         zng_stream z_strm; /* zlib parameters */
 #else
@@ -165,7 +206,8 @@ H5Z__filter_deflate(unsigned flags, size_t cd_nelmts, const unsigned cd_values[]
 #else
         (void)inflateEnd(&z_strm);
 #endif
-    } /* end if */
+#endif /* H5_HAVE_LIBDEFLATE_H */
+    }  /* end if */
     else {
         /*
          * Output; compress but fail if the result would be larger than the

@@ -52,5 +52,8 @@ H5_DLLVAR H5Z_class3_t H5Z_SZIP[1];
 
 /* Package internal routines */
 H5_DLL herr_t H5Z__unregister(H5Z_filter_t filter_id);
+H5_DLL bool   H5Z__unpack_bits(unsigned char *data, size_t nelmts, unsigned size, bool big_endian,
+                               unsigned precision, unsigned offset, const unsigned char *buffer,
+                               size_t buffer_size);
 
 #endif /* H5Zpkg_H */

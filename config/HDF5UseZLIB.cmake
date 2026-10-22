@@ -580,3 +580,23 @@ if (HDF5_ENABLE_ZLIB_SUPPORT AND HDF5_USE_ZLIB_NG)
     endif ()
   endif ()
 endif ()
+
+#-----------------------------------------------------------------------------
+# Optionally decompress deflate data with libdeflate
+#
+# libdeflate decompresses a whole buffer at once, several times faster than
+# zlib. It is used only to read data: data are still compressed with zlib (or
+# zlib-ng), so files written are unchanged.
+#-----------------------------------------------------------------------------
+cmake_dependent_option (HDF5_USE_LIBDEFLATE "Decompress deflate data with libdeflate (data are still compressed with zlib)" OFF HDF5_ENABLE_ZLIB_SUPPORT OFF)
+if (HDF5_USE_LIBDEFLATE AND H5_HAVE_FILTER_DEFLATE)
+  find_package (libdeflate CONFIG REQUIRED)
+  if (TARGET libdeflate::libdeflate_shared AND NOT HDF5_USE_ZLIB_STATIC)
+    set (LINK_COMP_LIBS ${LINK_COMP_LIBS} libdeflate::libdeflate_shared)
+  else ()
+    set (LINK_COMP_LIBS ${LINK_COMP_LIBS} libdeflate::libdeflate_static)
+  endif ()
+  set (H5_HAVE_LIBDEFLATE_H 1)
+  list (APPEND SETTINGS_EXTERNAL_FILTERS "DEFLATE DECOMPRESSION(LIBDEFLATE)")
+  message (VERBOSE "Deflate decompression with libdeflate is ON")
+endif ()

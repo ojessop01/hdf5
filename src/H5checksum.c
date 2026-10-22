@@ -93,7 +93,7 @@ static bool H5_crc_table_computed = false;
  *
  *-------------------------------------------------------------------------
  */
-uint32_t
+H5_ATTR_TARGET_CLONES uint32_t
 H5_checksum_fletcher32(const void *_data, size_t _len)
 {
     const uint8_t *data = (const uint8_t *)_data; /* Pointer to the data to be summed */
@@ -111,13 +111,23 @@ H5_checksum_fletcher32(const void *_data, size_t _len)
      *  performed without numeric overflow)
      */
     while (len) {
-        size_t tlen = len > 360 ? 360 : len;
+        size_t   tlen = len > 360 ? 360 : len;
+        uint32_t s = 0, t = 0; /* sum of the words, and of each word times its position */
+
         len -= tlen;
-        do {
-            sum1 += (uint32_t)(((uint16_t)data[0]) << 8) | ((uint16_t)data[1]);
-            data += 2;
-            sum2 += sum1;
-        } while (--tlen);
+        /* Over a block of words w[0..n-1], adding sum1 to sum2 after each word adds
+         * n * sum1 + (n * w[0] + (n-1) * w[1] + ... + w[n-1]) to sum2, which is summed
+         * here without the serial dependency so that it can be vectorized. The sums
+         * are the same modulo 2^32, so sum1 and sum2 are exactly as before. */
+        for (size_t k = 0; k < tlen; k++) {
+            uint32_t w = (uint32_t)(((uint16_t)data[2 * k]) << 8) | ((uint16_t)data[2 * k + 1]);
+
+            s += w;
+            t += (uint32_t)(tlen - k) * w;
+        }
+        data += 2 * tlen;
+        sum2 += (uint32_t)tlen * sum1 + t;
+        sum1 += s;
         sum1 = (sum1 & 0xffff) + (sum1 >> 16);
         sum2 = (sum2 & 0xffff) + (sum2 >> 16);
     }

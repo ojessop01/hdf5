@@ -28,6 +28,186 @@
 #include "H5Tconv_integer.h"
 
 /*-------------------------------------------------------------------------
+ * Fast path for conversions between integer types that cannot overflow
+ *
+ * Data stored with fewer bits of precision than its type's size (as the
+ * N-bit filter stores it) converts every value with the general loop of
+ * H5T__conv_i_i, which works a bit field at a time. When no source value
+ * can overflow the destination, that loop simply zero- or sign-extends the
+ * source's significant bits, which is done here a whole value at a time,
+ * giving bit-for-bit the same results.
+ *-------------------------------------------------------------------------
+ */
+
+/* Load SIZE (1 to 8) bytes as an unsigned integer, in the given byte order (a
+ * single load where the order is the machine's and SIZE is a constant) */
+static inline uint64_t
+H5T__conv_i_i_fast_load(const uint8_t *p, size_t size, bool big_endian)
+{
+    uint64_t v = 0;
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (!big_endian && (size == 2 || size == 4 || size == 8)) {
+        if (size == 2) {
+            uint16_t t;
+            memcpy(&t, p, 2);
+            return t;
+        }
+        if (size == 4) {
+            uint32_t t;
+            memcpy(&t, p, 4);
+            return t;
+        }
+        memcpy(&v, p, 8);
+        return v;
+    }
+#endif
+    if (big_endian)
+        for (size_t i = 0; i < size; i++)
+            v = (v << 8) | p[i];
+    else
+        for (size_t i = size; i > 0; i--)
+            v = (v << 8) | p[i - 1];
+
+    return v;
+}
+
+/* Store the low SIZE (1 to 8) bytes of an unsigned integer, in the given byte
+ * order (a single store where the order is the machine's and SIZE is a constant) */
+static inline void
+H5T__conv_i_i_fast_store(uint8_t *p, size_t size, bool big_endian, uint64_t v)
+{
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (!big_endian && (size == 2 || size == 4 || size == 8)) {
+        if (size == 2) {
+            uint16_t t = (uint16_t)v;
+            memcpy(p, &t, 2);
+        }
+        else if (size == 4) {
+            uint32_t t = (uint32_t)v;
+            memcpy(p, &t, 4);
+        }
+        else
+            memcpy(p, &v, 8);
+        return;
+    }
+#endif
+    if (big_endian)
+        for (size_t i = size; i > 0; i--, v >>= 8)
+            p[i - 1] = (uint8_t)v;
+    else
+        for (size_t i = 0; i < size; i++, v >>= 8)
+            p[i] = (uint8_t)v;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    H5T__conv_i_i_fast_ok
+ *
+ * Purpose:     Determine whether H5T__conv_i_i_fast can convert from SRC
+ *              to DST: both are integer types of at most 8 bytes in little-
+ *              or big-endian order, the destination has no padding, and no
+ *              source value can overflow the destination (so the
+ *              conversion raises no exceptions).
+ *
+ * Return:      true/false
+ *
+ *-------------------------------------------------------------------------
+ */
+static bool
+H5T__conv_i_i_fast_ok(const H5T_t *src, const H5T_t *dst)
+{
+    const H5T_atomic_t *s = &src->shared->u.atomic;
+    const H5T_atomic_t *d = &dst->shared->u.atomic;
+
+    if (src->shared->size == 0 || src->shared->size > 8 || dst->shared->size == 0 || dst->shared->size > 8)
+        return false;
+    if ((s->order != H5T_ORDER_LE && s->order != H5T_ORDER_BE) ||
+        (d->order != H5T_ORDER_LE && d->order != H5T_ORDER_BE))
+        return false;
+    if (s->prec == 0 || s->offset + s->prec > 8 * src->shared->size)
+        return false;
+    if (d->offset != 0 || d->prec != 8 * dst->shared->size)
+        return false;
+
+    /* No source value can overflow the destination */
+    if (s->u.i.sign == H5T_SGN_NONE && d->u.i.sign == H5T_SGN_NONE)
+        return s->prec <= d->prec;
+    if (s->u.i.sign == H5T_SGN_2 && d->u.i.sign == H5T_SGN_2)
+        return s->prec <= d->prec;
+    if (s->u.i.sign == H5T_SGN_NONE && d->u.i.sign == H5T_SGN_2)
+        return s->prec < d->prec;
+
+    return false; /* signed to unsigned: negative values overflow */
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    H5T__conv_i_i_fast
+ *
+ * Purpose:     Convert NELMTS values from SRC to DST in BUF, for types
+ *              accepted by H5T__conv_i_i_fast_ok, giving the same results
+ *              as the general loop of H5T__conv_i_i: the source's
+ *              significant bits, sign-extended if it is signed.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+H5_ATTR_TARGET_CLONES static void
+H5T__conv_i_i_fast(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf_stride, void *buf)
+{
+    const H5T_atomic_t *s      = &src->shared->u.atomic;
+    const size_t        s_size = src->shared->size, d_size = dst->shared->size;
+    const bool     s_be = (s->order == H5T_ORDER_BE), d_be = (dst->shared->u.atomic.order == H5T_ORDER_BE);
+    const unsigned s_offset = (unsigned)s->offset;
+    const unsigned up       = 64 - (unsigned)s->prec; /* shift taking the msb to bit 63 */
+    const bool     sign_ext = (s->u.i.sign == H5T_SGN_2);
+    ptrdiff_t      s_step, d_step;
+    uint8_t       *sp, *dp;
+
+    /* Converting in place: walk forwards unless the destination is larger, so
+     * that no value is overwritten before it has been read */
+    if (buf_stride) {
+        sp = dp = (uint8_t *)buf;
+        s_step = d_step = (ptrdiff_t)buf_stride;
+    }
+    else if (d_size <= s_size) {
+        sp = dp = (uint8_t *)buf;
+        s_step  = (ptrdiff_t)s_size;
+        d_step  = (ptrdiff_t)d_size;
+    }
+    else {
+        sp     = (uint8_t *)buf + (nelmts - 1) * s_size;
+        dp     = (uint8_t *)buf + (nelmts - 1) * d_size;
+        s_step = -(ptrdiff_t)s_size;
+        d_step = -(ptrdiff_t)d_size;
+    }
+
+#define H5T_CONV_I_I_FAST_LOOP(S_SIZE, S_BE, D_SIZE, D_BE)                                                   \
+    for (size_t i = 0; i < nelmts; i++, sp += s_step, dp += d_step) {                                        \
+        uint64_t v = (H5T__conv_i_i_fast_load(sp, S_SIZE, S_BE) >> s_offset) << up;                          \
+                                                                                                             \
+        v = sign_ext ? (uint64_t)((int64_t)v >> up) : v >> up;                                               \
+        H5T__conv_i_i_fast_store(dp, D_SIZE, D_BE, v);                                                       \
+    }
+
+    /* A loop for each common pair of little-endian sizes, so that each load and
+     * store is a single instruction */
+    if (!s_be && !d_be && s_size == 8 && d_size == 8) {
+        H5T_CONV_I_I_FAST_LOOP(8, false, 8, false)
+    }
+    else if (!s_be && !d_be && s_size == 4 && d_size == 4) {
+        H5T_CONV_I_I_FAST_LOOP(4, false, 4, false)
+    }
+    else if (!s_be && !d_be && s_size == 4 && d_size == 8) {
+        H5T_CONV_I_I_FAST_LOOP(4, false, 8, false)
+    }
+    else {
+        H5T_CONV_I_I_FAST_LOOP(s_size, s_be, d_size, d_be)
+    }
+#undef H5T_CONV_I_I_FAST_LOOP
+}
+
+/*-------------------------------------------------------------------------
  * Function:    H5T__conv_i_i
  *
  * Purpose:     Convert one integer type to another. This is the catch-all
@@ -81,6 +261,13 @@ H5T__conv_i_i(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
                 HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not a datatype");
             if (NULL == conv_ctx)
                 HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "invalid datatype conversion context pointer");
+
+            /* Conversions that cannot overflow, and so raise no exceptions an
+             * application's callback would need to see, take the fast path */
+            if (NULL == conv_ctx->u.conv.cb_struct.func && H5T__conv_i_i_fast_ok(src, dst)) {
+                H5T__conv_i_i_fast(src, dst, nelmts, buf_stride, buf);
+                break;
+            }
 
             /*
              * Do we process the values from beginning to end or vice versa? Also,

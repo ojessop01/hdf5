@@ -1350,6 +1350,237 @@ done:
     FUNC_LEAVE_NOAPI(ret_value)
 }
 
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__INTEL_COMPILER) &&                                \
+    ((defined(__clang__) && __clang_major__ >= 8) || (!defined(__clang__) && __GNUC__ >= 9))
+#include <immintrin.h>
+#define H5Z_UNPACK_X86_KERNELS
+
+/*-------------------------------------------------------------------------
+ * Vector kernel for H5Z__unpack_bits: GROUPS groups of 8 values, value j of
+ * each group being the 8 bytes at offset AT[j] from the group's first byte
+ * (big-endian), shifted left by UP[j] and right by DROP, and then left by
+ * OFFSET; stored as 4- or 8-byte little-endian values. All 8 values of a
+ * group lie within the 64 bytes from its first byte (PRECISION is at most
+ * 57), which must lie within the stream: they are loaded at once and each
+ * value's bytes picked out, reversed, with a byte permutation. Built for, and
+ * used only on, processors with AVX-512 VBMI.
+ *-------------------------------------------------------------------------
+ */
+__attribute__((target("avx512f,avx512bw,avx512vbmi"))) static void
+H5Z__unpack_groups_avx512vbmi(unsigned char *data, size_t groups, unsigned size, unsigned precision,
+                              unsigned drop, unsigned offset, const unsigned char *buffer,
+                              const unsigned at[8], const unsigned up[8])
+{
+    unsigned char pick[64];
+    __m512i       permute, left;
+    __m128i       right = _mm_cvtsi32_si128((int)drop), shift = _mm_cvtsi32_si128((int)offset);
+
+    /* byte k of lane j is byte at[j] + 7 - k of the group (a big-endian load) */
+    for (unsigned j = 0; j < 8; j++)
+        for (unsigned k = 0; k < 8; k++)
+            pick[8 * j + k] = (unsigned char)(at[j] + 7 - k);
+    permute = _mm512_loadu_si512((const void *)pick);
+    left    = _mm512_set_epi64((long long)up[7], (long long)up[6], (long long)up[5], (long long)up[4],
+                               (long long)up[3], (long long)up[2], (long long)up[1], (long long)up[0]);
+
+    for (size_t g = 0; g < groups; g++) {
+        __m512i w =
+            _mm512_permutexvar_epi8(permute, _mm512_loadu_si512((const void *)(buffer + g * precision)));
+
+        w = _mm512_sll_epi64(_mm512_srl_epi64(_mm512_sllv_epi64(w, left), right), shift);
+        if (size == 8)
+            _mm512_storeu_si512((void *)(data + g * 64), w);
+        else
+            _mm256_storeu_si256((__m256i *)(void *)(data + g * 32), _mm512_cvtepi64_epi32(w));
+    }
+}
+/* Whether the processor has AVX-512 VBMI (checked once) */
+static bool
+H5Z__have_avx512vbmi(void)
+{
+    static int have = -1; /* (a benign race: every thread finds the same answer) */
+
+    if (have < 0)
+        have = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512vbmi");
+    return have > 0;
+}
+#endif /* x86-64 vector kernels */
+
+/*-------------------------------------------------------------------------
+ * Function:    H5Z__unpack_bits
+ *
+ * Purpose:     Unpack NELMTS integer or floating-point values of SIZE
+ *              bytes (1 to 8) from a stream of bits, a whole value at a
+ *              time. Used by the N-bit and scale-offset filters.
+ *
+ *              The stream holds the PRECISION significant bits of each
+ *              value one after another, most significant bit first (as
+ *              written by H5Z__nbit_compress and H5Z__scaleoffset_compress).
+ *              Each value is read from the 8 bytes (9 for precisions above
+ *              57 bits) starting at the byte holding its first bit,
+ *              shifted to bit OFFSET, and stored in SIZE bytes in the given
+ *              byte order with every other bit zero, giving the same bytes
+ *              as unpacking it a byte at a time.
+ *
+ * Return:      true if the values were unpacked; false, without touching
+ *              DATA, if the stream is too short to hold them or the
+ *              parameters are outside those handled here (the caller
+ *              then unpacks a byte at a time, and reports any error)
+ *
+ *-------------------------------------------------------------------------
+ */
+H5_ATTR_TARGET_CLONES bool
+H5Z__unpack_bits(unsigned char *data, size_t nelmts, unsigned size, bool big_endian, unsigned precision,
+                 unsigned offset, const unsigned char *buffer, size_t buffer_size)
+{
+    const unsigned drop = 64 - precision; /* right shift taking a value to the bottom bits */
+    size_t         fast_end;              /* values whose 9 bytes from their first byte lie in the buffer */
+
+    if (size == 0 || size > 8 || precision == 0 || precision + offset > 8 * size)
+        return false;
+    if (nelmts > (SIZE_MAX - 7) / precision || (nelmts * precision + 7) / 8 > buffer_size)
+        return false;
+
+    fast_end = buffer_size >= 9 ? ((buffer_size - 9) * 8) / precision + 1 : 0;
+    if (fast_end > nelmts)
+        fast_end = nelmts;
+
+        /* Values are unpacked in groups of 8, which take exactly PRECISION bytes,
+         * so that value j of every group lies at the same offset from the group's
+         * first byte: each value is then a load and two shifts, independent of the
+         * others. Precisions above 57 bits, and the values at the end of the
+         * stream, are unpacked one at a time. */
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&                                           \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && defined(__GNUC__)
+#define H5Z_LOAD_BE64(Q)                                                                                     \
+    __extension__({                                                                                          \
+        uint64_t t_;                                                                                         \
+        memcpy(&t_, (Q), 8);                                                                                 \
+        __builtin_bswap64(t_);                                                                               \
+    })
+#else
+#define H5Z_LOAD_BE64(Q)                                                                                     \
+    (((uint64_t)(Q)[0] << 56) | ((uint64_t)(Q)[1] << 48) | ((uint64_t)(Q)[2] << 40) |                        \
+     ((uint64_t)(Q)[3] << 32) | ((uint64_t)(Q)[4] << 24) | ((uint64_t)(Q)[5] << 16) |                        \
+     ((uint64_t)(Q)[6] << 8) | (uint64_t)(Q)[7])
+#endif
+
+#define H5Z_UNPACK_LOOP(STORE)                                                                               \
+    do {                                                                                                     \
+        size_t i = 0;                                                                                        \
+                                                                                                             \
+        if (precision <= 57) {                                                                               \
+            const size_t groups = fast_end / 8;                                                              \
+            unsigned     at[8], up[8];                                                                       \
+                                                                                                             \
+            size_t g = 0;                                                                                    \
+                                                                                                             \
+            for (unsigned j = 0; j < 8; j++) {                                                               \
+                at[j] = (j * precision) >> 3;                                                                \
+                up[j] = (j * precision) & 7;                                                                 \
+            }                                                                                                \
+            H5Z_UNPACK_VECTOR(g);                                                                            \
+            for (; g < groups; g++) {                                                                        \
+                const unsigned char *q = buffer + g * precision;                                             \
+                                                                                                             \
+                for (unsigned j = 0; j < 8; j++) {                                                           \
+                    const size_t   n = g * 8 + j;                                                            \
+                    const uint64_t v = ((H5Z_LOAD_BE64(q + at[j]) << up[j]) >> drop) << offset;              \
+                    STORE(n, v);                                                                             \
+                }                                                                                            \
+            }                                                                                                \
+            i = groups * 8;                                                                                  \
+        }                                                                                                    \
+        for (uint64_t bit = (uint64_t)i * precision; i < nelmts; i++, bit += precision) {                    \
+            const unsigned char *q     = buffer + (bit >> 3);                                                \
+            const unsigned       shift = (unsigned)(bit & 7);                                                \
+            uint64_t             w;                                                                          \
+                                                                                                             \
+            if (i < fast_end) {                                                                              \
+                /* the next 64 bits of the stream from this byte */                                          \
+                w = H5Z_LOAD_BE64(q) << shift;                                                               \
+                if (shift + precision > 64)                                                                  \
+                    w |= (uint64_t)q[8] >> (8 - shift);                                                      \
+            }                                                                                                \
+            else {                                                                                           \
+                /* the last few values: only the bytes the buffer holds (every bit of                        \
+                 * this value lies within them; any beyond are taken as 0) */                                \
+                const size_t avail = buffer_size - (size_t)(bit >> 3);                                       \
+                uint64_t     hi    = 0;                                                                      \
+                                                                                                             \
+                for (size_t k = 0; k < 8; k++)                                                               \
+                    hi = (hi << 8) | (k < avail ? q[k] : 0);                                                 \
+                w = hi << shift;                                                                             \
+                if (shift + precision > 64)                                                                  \
+                    w |= (uint64_t)(avail > 8 ? q[8] : 0) >> (8 - shift);                                    \
+            }                                                                                                \
+            STORE(i, (w >> drop) << offset);                                                                 \
+        }                                                                                                    \
+    } while (0)
+
+        /* Whole groups with vector instructions where the processor has them, for
+         * little-endian values of 4 or 8 bytes (setting G to the groups done) */
+#ifdef H5Z_UNPACK_X86_KERNELS
+#define H5Z_UNPACK_VECTOR(G)                                                                                 \
+    do {                                                                                                     \
+        /* (the groups whose 64 bytes lie within the stream) */                                              \
+        const size_t whole_ = buffer_size >= 64 ? MIN(groups, (buffer_size - 64) / precision + 1) : 0;       \
+                                                                                                             \
+        if (!big_endian && (size == 4 || size == 8) && whole_ > 0 && H5Z__have_avx512vbmi()) {               \
+            H5Z__unpack_groups_avx512vbmi(data, whole_, size, precision, drop, offset, buffer, at, up);      \
+            (G) = whole_;                                                                                    \
+        }                                                                                                    \
+    } while (0)
+#else
+#define H5Z_UNPACK_VECTOR(G) ((void)0)
+#endif
+
+        /* A loop for each common size and order, so that each store is a single instruction */
+#define H5Z_STORE_LE(N, V, SIZE)                                                                             \
+    do {                                                                                                     \
+        unsigned char *o_ = data + (N) * (SIZE);                                                             \
+        uint64_t       v_ = (V);                                                                             \
+                                                                                                             \
+        for (unsigned k_ = 0; k_ < (SIZE); k_++, v_ >>= 8)                                                   \
+            o_[k_] = (unsigned char)v_;                                                                      \
+    } while (0)
+#define H5Z_STORE_LE4(N, V) H5Z_STORE_LE(N, V, 4)
+#define H5Z_STORE_LE8(N, V) H5Z_STORE_LE(N, V, 8)
+#define H5Z_STORE_LE2(N, V) H5Z_STORE_LE(N, V, 2)
+#define H5Z_STORE_ANY(N, V)                                                                                  \
+    do {                                                                                                     \
+        uint64_t v_ = (V);                                                                                   \
+                                                                                                             \
+        if (big_endian)                                                                                      \
+            for (unsigned k_ = size; k_ > 0; k_--, v_ >>= 8)                                                 \
+                data[(N) * size + k_ - 1] = (unsigned char)v_;                                               \
+        else                                                                                                 \
+            for (unsigned k_ = 0; k_ < size; k_++, v_ >>= 8)                                                 \
+                data[(N) * size + k_] = (unsigned char)v_;                                                   \
+    } while (0)
+
+    if (!big_endian && size == 4)
+        H5Z_UNPACK_LOOP(H5Z_STORE_LE4);
+    else if (!big_endian && size == 8)
+        H5Z_UNPACK_LOOP(H5Z_STORE_LE8);
+    else if (!big_endian && size == 2)
+        H5Z_UNPACK_LOOP(H5Z_STORE_LE2);
+    else
+        H5Z_UNPACK_LOOP(H5Z_STORE_ANY);
+
+#undef H5Z_STORE_ANY
+#undef H5Z_STORE_LE2
+#undef H5Z_STORE_LE8
+#undef H5Z_STORE_LE4
+#undef H5Z_STORE_LE
+#undef H5Z_UNPACK_LOOP
+#undef H5Z_LOAD_BE64
+#undef H5Z_UNPACK_VECTOR
+
+    return true;
+}
+
 static herr_t
 H5Z__nbit_decompress(unsigned char *data, unsigned d_nelmts, unsigned char *buffer, size_t buffer_size,
                      const unsigned parms[], size_t parms_nelmts)
@@ -1391,6 +1622,11 @@ H5Z__nbit_decompress(unsigned char *data, unsigned d_nelmts, unsigned char *buff
             /* Check values of precision and offset */
             if (p.precision > p.size * 8 || (p.precision + p.offset) > p.size * 8)
                 HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "invalid datatype precision/offset");
+
+            /* A whole value at a time where possible */
+            if (H5Z__unpack_bits(data, d_nelmts, p.size, p.order == H5Z_NBIT_ORDER_BE, p.precision, p.offset,
+                                 buffer, buffer_size))
+                break;
 
             for (i = 0; i < d_nelmts; i++)
                 if (H5Z__nbit_decompress_one_atomic(data, i * (size_t)p.size, buffer, buffer_size, &j,

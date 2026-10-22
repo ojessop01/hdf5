@@ -28,6 +28,344 @@
 #include "H5Tconv_complex.h"
 #include "H5Tconv_integer.h"
 #include "H5Tconv_float.h"
+#include "H5VMprivate.h" /* Vectors and arrays */
+
+/*-------------------------------------------------------------------------
+ * Fast path for conversions between floating-point types that cannot lose
+ * information
+ *
+ * Reading data stored with a reduced-precision floating-point type (fewer
+ * mantissa or exponent bits than the type it is read into, as written by
+ * simulation codes to save space) converts every value with
+ * H5T__conv_f_f_loop, which works one bit field at a time and is slow.
+ * When every value of the source type can be represented exactly by the
+ * destination type, the result of that loop is simply the exact value
+ * (with NaNs given all-ones mantissas), which is computed here with a few
+ * integer operations per value, giving bit-for-bit the same results.
+ *-------------------------------------------------------------------------
+ */
+
+/* Load SIZE (1 to 8) bytes as an unsigned integer, in the given byte order (a
+ * single load where the order is the machine's and SIZE is a constant) */
+static inline uint64_t
+H5T__conv_f_f_fast_load(const uint8_t *p, size_t size, bool big_endian)
+{
+    uint64_t v = 0;
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (!big_endian && (size == 2 || size == 4 || size == 8)) {
+        if (size == 2) {
+            uint16_t t;
+            memcpy(&t, p, 2);
+            return t;
+        }
+        if (size == 4) {
+            uint32_t t;
+            memcpy(&t, p, 4);
+            return t;
+        }
+        memcpy(&v, p, 8);
+        return v;
+    }
+#endif
+    if (big_endian)
+        for (size_t i = 0; i < size; i++)
+            v = (v << 8) | p[i];
+    else
+        for (size_t i = size; i > 0; i--)
+            v = (v << 8) | p[i - 1];
+
+    return v;
+}
+
+/* Store the low SIZE (1 to 8) bytes of an unsigned integer, in the given byte
+ * order (a single store where the order is the machine's and SIZE is a constant) */
+static inline void
+H5T__conv_f_f_fast_store(uint8_t *p, size_t size, bool big_endian, uint64_t v)
+{
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (!big_endian && (size == 2 || size == 4 || size == 8)) {
+        if (size == 2) {
+            uint16_t t = (uint16_t)v;
+            memcpy(p, &t, 2);
+        }
+        else if (size == 4) {
+            uint32_t t = (uint32_t)v;
+            memcpy(p, &t, 4);
+        }
+        else
+            memcpy(p, &v, 8);
+        return;
+    }
+#endif
+    if (big_endian)
+        for (size_t i = size; i > 0; i--, v >>= 8)
+            p[i - 1] = (uint8_t)v;
+    else
+        for (size_t i = 0; i < size; i++, v >>= 8)
+            p[i] = (uint8_t)v;
+}
+
+/* Whether a floating-point type's bit fields lie within its first 8 bytes and are of a usable size */
+static bool
+H5T__conv_f_f_fast_fields_ok(const H5T_t *type)
+{
+    const H5T_atomic_t *a = &type->shared->u.atomic;
+
+    if (type->shared->type != H5T_FLOAT || type->shared->size > 8 || type->shared->size == 0)
+        return false;
+    if (a->order != H5T_ORDER_LE && a->order != H5T_ORDER_BE)
+        return false;
+    if (a->u.f.norm != H5T_NORM_IMPLIED)
+        return false;
+    if (a->u.f.esize < 2 || a->u.f.esize > 32 || a->u.f.msize < 1 || a->u.f.msize > 62)
+        return false;
+    if (a->u.f.sign >= 64 || a->u.f.epos + a->u.f.esize > 64 || a->u.f.mpos + a->u.f.msize > 64)
+        return false;
+    if (a->u.f.ebias > ((uint64_t)1 << a->u.f.esize))
+        return false;
+
+    return true;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    H5T__conv_f_f_fast_ok
+ *
+ * Purpose:     Determine whether H5T__conv_f_f_fast can convert from SRC
+ *              to DST: both are IEEE-style floating-point types of at most
+ *              8 bytes in little- or big-endian order with implied leading
+ *              mantissa bits, the destination has no padding, and every
+ *              finite source value (normalized or denormalized) is exactly
+ *              representable in the destination.
+ *
+ * Return:      true/false
+ *
+ *-------------------------------------------------------------------------
+ */
+static bool
+H5T__conv_f_f_fast_ok(const H5T_t *src, const H5T_t *dst)
+{
+    const H5T_atomic_t *s, *d;
+    int64_t             s_max, d_max, s_quantum, d_quantum;
+
+    if (!H5T__conv_f_f_fast_fields_ok(src) || !H5T__conv_f_f_fast_fields_ok(dst))
+        return false;
+    s = &src->shared->u.atomic;
+    d = &dst->shared->u.atomic;
+
+    /* The destination's bits are all value bits, so there is no padding to set */
+    if (d->offset != 0 || d->prec != 8 * dst->shared->size)
+        return false;
+
+    /* Enough mantissa bits for every source mantissa */
+    if (d->u.f.msize < s->u.f.msize)
+        return false;
+
+    /* The largest finite source exponent is a finite destination exponent */
+    s_max = (int64_t)(((uint64_t)1 << s->u.f.esize) - 2) - (int64_t)s->u.f.ebias;
+    d_max = (int64_t)(((uint64_t)1 << d->u.f.esize) - 2) - (int64_t)d->u.f.ebias;
+    if (s_max > d_max)
+        return false;
+
+    /* The smallest source step (that of its denormalized values) is a multiple of the destination's */
+    s_quantum = 1 - (int64_t)s->u.f.ebias - (int64_t)s->u.f.msize;
+    d_quantum = 1 - (int64_t)d->u.f.ebias - (int64_t)d->u.f.msize;
+    if (s_quantum < d_quantum)
+        return false;
+
+    return true;
+}
+
+/* What H5T__conv_f_f_fast needs to know about the two types */
+typedef struct H5T_conv_f_f_fast_t {
+    unsigned s_sign, s_epos, s_mpos, s_msize; /* source bit fields */
+    unsigned d_sign, d_epos, d_mpos, d_msize; /* destination bit fields */
+    uint64_t s_emask, s_mmask;                /* source exponent and mantissa masks */
+    uint64_t d_inf_nan, d_nan_mant;           /* destination all-ones exponent, all-ones mantissa */
+    int64_t  s_bias, d_bias, bias_shift;      /* exponent biases, and their difference */
+    int64_t  d_quantum;                       /* exponent of the destination's smallest step */
+    unsigned m_shift;                         /* destination mantissa bits minus source's */
+} H5T_conv_f_f_fast_t;
+
+/* Convert one value (the source's bits, in the low bits of X); see H5T__conv_f_f_fast */
+static inline uint64_t
+H5T__conv_f_f_fast_one(const H5T_conv_f_f_fast_t *c, uint64_t x)
+{
+    uint64_t sign = ((x >> c->s_sign) & 1) << c->d_sign;
+    uint64_t e    = (x >> c->s_epos) & c->s_emask;
+    uint64_t m    = (x >> c->s_mpos) & c->s_mmask;
+
+    if (e == c->s_emask)
+        /* infinity, or NaN with every mantissa bit set */
+        return sign | c->d_inf_nan | (m ? c->d_nan_mant : 0);
+    if (e == 0) {
+        int64_t  q = 1 - c->s_bias - (int64_t)c->s_msize; /* value = m * 2^q */
+        unsigned b;
+        int64_t  de;
+
+        if (m == 0)
+            return sign; /* signed zero */
+
+        /* a denormalized source value: normalize it if the destination can */
+        b  = H5VM_log2_gen(m); /* position of the leading 1 */
+        de = q + (int64_t)b + c->d_bias;
+        if (de >= 1)
+            return sign | ((uint64_t)de << c->d_epos) |
+                   (((m ^ ((uint64_t)1 << b)) << (c->d_msize - b)) << c->d_mpos);
+        return sign | ((m << (q - c->d_quantum)) << c->d_mpos);
+    }
+    else {
+        /* normalized: the exponent moves, the mantissa widens */
+        int64_t de = (int64_t)e + c->bias_shift;
+
+        if (de >= 1)
+            return sign | ((uint64_t)de << c->d_epos) | ((m << c->m_shift) << c->d_mpos);
+        else {
+            /* a denormalized destination value */
+            uint64_t sig = ((uint64_t)1 << c->s_msize) | m;
+            int64_t  q   = (int64_t)e - c->s_bias - (int64_t)c->s_msize;
+
+            return sign | ((sig << (q - c->d_quantum)) << c->d_mpos);
+        }
+    }
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    H5T__conv_f_f_fast
+ *
+ * Purpose:     Convert NELMTS values from SRC to DST in BUF, for types
+ *              accepted by H5T__conv_f_f_fast_ok, giving the same results
+ *              as H5T__conv_f_f_loop without an exception callback: zeros
+ *              keep their sign, infinities stay infinite, NaNs keep their
+ *              sign and get an all-ones mantissa, and every other value is
+ *              converted exactly.
+ *
+ *              When the two types have the same exponent (as when the
+ *              source is the destination type with a shortened mantissa)
+ *              and each has its sign, exponent and mantissa next to each
+ *              other, every value, normalized or not, converts by shifting
+ *              its bits left by the difference in mantissa sizes, apart
+ *              from NaNs, whose mantissas are then filled with ones. Those
+ *              values are converted with arithmetic that the compiler can
+ *              vectorize; other values one at a time.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+H5_ATTR_TARGET_CLONES static void
+H5T__conv_f_f_fast(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf_stride, void *buf)
+{
+    const H5T_atomic_t *s      = &src->shared->u.atomic;
+    const H5T_atomic_t *d      = &dst->shared->u.atomic;
+    const size_t        s_size = src->shared->size, d_size = dst->shared->size;
+    const bool          s_be = (s->order == H5T_ORDER_BE), d_be = (d->order == H5T_ORDER_BE);
+    const bool          forwards = buf_stride || d_size <= s_size;
+    ptrdiff_t           s_step, d_step;
+    uint8_t            *sp, *dp;
+    H5T_conv_f_f_fast_t c;
+
+    c.s_sign     = (unsigned)s->u.f.sign;
+    c.s_epos     = (unsigned)s->u.f.epos;
+    c.s_mpos     = (unsigned)s->u.f.mpos;
+    c.s_msize    = (unsigned)s->u.f.msize;
+    c.d_sign     = (unsigned)d->u.f.sign;
+    c.d_epos     = (unsigned)d->u.f.epos;
+    c.d_mpos     = (unsigned)d->u.f.mpos;
+    c.d_msize    = (unsigned)d->u.f.msize;
+    c.s_emask    = ((uint64_t)1 << s->u.f.esize) - 1;
+    c.s_mmask    = ((uint64_t)1 << c.s_msize) - 1;
+    c.d_inf_nan  = (((uint64_t)1 << d->u.f.esize) - 1) << c.d_epos;
+    c.d_nan_mant = (((uint64_t)1 << c.d_msize) - 1) << c.d_mpos;
+    c.s_bias     = (int64_t)s->u.f.ebias;
+    c.d_bias     = (int64_t)d->u.f.ebias;
+    c.bias_shift = c.d_bias - c.s_bias;
+    c.d_quantum  = 1 - c.d_bias - (int64_t)c.d_msize;
+    c.m_shift    = c.d_msize - c.s_msize;
+
+    /* Converting in place: walk forwards unless the destination is larger, so
+     * that no value is overwritten before it has been read */
+    if (forwards) {
+        sp = dp = (uint8_t *)buf;
+        s_step  = (ptrdiff_t)(buf_stride ? buf_stride : s_size);
+        d_step  = (ptrdiff_t)(buf_stride ? buf_stride : d_size);
+    }
+    else {
+        sp     = (uint8_t *)buf + (nelmts - 1) * s_size;
+        dp     = (uint8_t *)buf + (nelmts - 1) * d_size;
+        s_step = -(ptrdiff_t)s_size;
+        d_step = -(ptrdiff_t)d_size;
+    }
+
+    if (s->u.f.esize == d->u.f.esize && s->u.f.ebias == d->u.f.ebias && c.s_mpos + c.s_msize == c.s_epos &&
+        c.s_epos + s->u.f.esize == c.s_sign && c.d_mpos + c.d_msize == c.d_epos &&
+        c.d_epos + d->u.f.esize == c.d_sign && c.d_mpos + c.m_shift >= c.s_mpos) {
+        /* The same exponent: shift every value's bits into place */
+        const unsigned shift    = c.d_mpos + c.m_shift - c.s_mpos;
+        const uint64_t fields   = ((uint64_t)2 << c.s_sign) - ((uint64_t)1 << c.s_mpos); /* sign..mantissa */
+        const uint64_t exponent = c.s_emask << c.s_epos, mantissa = c.s_mmask << c.s_mpos;
+        const uint64_t nan_mant = c.d_nan_mant;
+
+#define H5T_CONV_F_F_SHIFT_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, SRC, DST)                                      \
+    do {                                                                                                     \
+        T x = (T)H5T__conv_f_f_fast_load(SRC, S_SIZE, S_BE);                                                 \
+        T y = (T)((x & (T)fields) << shift);                                                                 \
+                                                                                                             \
+        /* NaNs: every mantissa bit set */                                                                   \
+        y |= ((x & (T)exponent) == (T)exponent && (x & (T)mantissa) != 0) ? (T)nan_mant : (T)0;              \
+        H5T__conv_f_f_fast_store(DST, D_SIZE, D_BE, y);                                                      \
+    } while (0)
+/* (T: an unsigned type wide enough for both types, as narrow as possible so
+ * that more values fit in a vector register) */
+#define H5T_CONV_F_F_SHIFT_LOOP(T, S_SIZE, S_BE, D_SIZE, D_BE)                                               \
+    if (buf_stride)                                                                                          \
+        for (size_t i = 0; i < nelmts; i++)                                                                  \
+            H5T_CONV_F_F_SHIFT_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, (uint8_t *)buf + i * buf_stride,           \
+                                   (uint8_t *)buf + i * buf_stride);                                         \
+    else if (forwards)                                                                                       \
+        for (size_t i = 0; i < nelmts; i++)                                                                  \
+            H5T_CONV_F_F_SHIFT_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, (uint8_t *)buf + i * (S_SIZE),             \
+                                   (uint8_t *)buf + i * (D_SIZE));                                           \
+    else                                                                                                     \
+        for (size_t i = nelmts; i > 0; i--)                                                                  \
+            H5T_CONV_F_F_SHIFT_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, (uint8_t *)buf + (i - 1) * (S_SIZE),       \
+                                   (uint8_t *)buf + (i - 1) * (D_SIZE));
+
+        /* A loop for each common pair of little-endian sizes, so that each load
+         * and store is a single instruction */
+        if (!s_be && !d_be && s_size == 4 && d_size == 4) {
+            H5T_CONV_F_F_SHIFT_LOOP(uint32_t, 4, false, 4, false)
+        }
+        else if (!s_be && !d_be && s_size == 8 && d_size == 8) {
+            H5T_CONV_F_F_SHIFT_LOOP(uint64_t, 8, false, 8, false)
+        }
+        else if (!s_be && !d_be && s_size == 2 && d_size == 4) {
+            H5T_CONV_F_F_SHIFT_LOOP(uint32_t, 2, false, 4, false)
+        }
+        else {
+            H5T_CONV_F_F_SHIFT_LOOP(uint64_t, s_size, s_be, d_size, d_be)
+        }
+#undef H5T_CONV_F_F_SHIFT_LOOP
+#undef H5T_CONV_F_F_SHIFT_ONE
+        return;
+    }
+
+#define H5T_CONV_F_F_FAST_LOOP(S_SIZE, S_BE, D_SIZE, D_BE)                                                   \
+    for (size_t i = 0; i < nelmts; i++, sp += s_step, dp += d_step)                                          \
+        H5T__conv_f_f_fast_store(dp, D_SIZE, D_BE,                                                           \
+                                 H5T__conv_f_f_fast_one(&c, H5T__conv_f_f_fast_load(sp, S_SIZE, S_BE)));
+
+    if (!s_be && !d_be && s_size == 2 && d_size == 4) {
+        H5T_CONV_F_F_FAST_LOOP(2, false, 4, false)
+    }
+    else if (!s_be && !d_be && s_size == 4 && d_size == 8) {
+        H5T_CONV_F_F_FAST_LOOP(4, false, 8, false)
+    }
+    else {
+        H5T_CONV_F_F_FAST_LOOP(s_size, s_be, d_size, d_be)
+    }
+#undef H5T_CONV_F_F_FAST_LOOP
+}
 
 /*-------------------------------------------------------------------------
  * Function:    H5T__conv_f_f
@@ -82,7 +420,11 @@ H5T__conv_f_f(const H5T_t *src_p, const H5T_t *dst_p, H5T_cdata_t *cdata, const 
                 HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not a datatype");
             if (NULL == conv_ctx)
                 HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "invalid datatype conversion context pointer");
-            if (H5T__conv_f_f_loop(src_p, dst_p, conv_ctx, nelmts, buf_stride, buf) < 0)
+            /* Conversions that cannot lose information, and so raise no exceptions
+             * an application's callback would need to see, take the fast path */
+            if (NULL == conv_ctx->u.conv.cb_struct.func && H5T__conv_f_f_fast_ok(src_p, dst_p))
+                H5T__conv_f_f_fast(src_p, dst_p, nelmts, buf_stride, buf);
+            else if (H5T__conv_f_f_loop(src_p, dst_p, conv_ctx, nelmts, buf_stride, buf) < 0)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "unable to convert data values");
             break;
 

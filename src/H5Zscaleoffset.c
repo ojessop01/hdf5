@@ -685,26 +685,23 @@ H5Z_class3_t H5Z_SCALEOFFSET[1] = {{
 /* Modify values of data in postdecompression if fill value defined for floating-point type */
 #define H5Z_scaleoffset_modify_3(i, type, pow_fun, buf, d_nelmts, filval, minbits, min, D_val)               \
     do {                                                                                                     \
+        const type scale_ = pow_fun((type)10, (type)D_val); /* the same for every element */                 \
         if (sizeof(type) == sizeof(int))                                                                     \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] =                                                                                     \
-                    (type)((*(int *)((void *)&buf[i]) == (int)(((unsigned int)1 << minbits) - 1))            \
-                               ? filval                                                                      \
-                               : (type)(*(int *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);  \
+                buf[i] = (type)((*(int *)((void *)&buf[i]) == (int)(((unsigned int)1 << minbits) - 1))       \
+                                    ? filval                                                                 \
+                                    : (type)(*(int *)((void *)&buf[i])) / scale_ + min);                     \
         else if (sizeof(type) == sizeof(long))                                                               \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] =                                                                                     \
-                    (type)((*(long *)((void *)&buf[i]) == (long)(((unsigned long)1 << minbits) - 1))         \
-                               ? filval                                                                      \
-                               : (type)(*(long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min); \
+                buf[i] = (type)((*(long *)((void *)&buf[i]) == (long)(((unsigned long)1 << minbits) - 1))    \
+                                    ? filval                                                                 \
+                                    : (type)(*(long *)((void *)&buf[i])) / scale_ + min);                    \
         else if (sizeof(type) == sizeof(long long))                                                          \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] =                                                                                     \
-                    (type)((*(long long *)((void *)&buf[i]) ==                                               \
-                            (long long)(((unsigned long long)1 << minbits) - 1))                             \
-                               ? filval                                                                      \
-                               : (type)(*(long long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) +  \
-                                     min);                                                                   \
+                buf[i] = (type)((*(long long *)((void *)&buf[i]) ==                                          \
+                                 (long long)(((unsigned long long)1 << minbits) - 1))                        \
+                                    ? filval                                                                 \
+                                    : (type)(*(long long *)((void *)&buf[i])) / scale_ + min);               \
         else                                                                                                 \
             HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "cannot find matched integer datatype");               \
     } while (0)
@@ -712,15 +709,16 @@ H5Z_class3_t H5Z_SCALEOFFSET[1] = {{
 /* Modify values of data in postdecompression if fill value undefined for floating-point type */
 #define H5Z_scaleoffset_modify_4(i, type, pow_fun, buf, d_nelmts, min, D_val)                                \
     do {                                                                                                     \
+        const type scale_ = pow_fun((type)10, (type)D_val); /* the same for every element */                 \
         if (sizeof(type) == sizeof(int))                                                                     \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] = ((type)(*(int *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);         \
+                buf[i] = ((type)(*(int *)((void *)&buf[i])) / scale_ + min);                                 \
         else if (sizeof(type) == sizeof(long))                                                               \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] = ((type)(*(long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);        \
+                buf[i] = ((type)(*(long *)((void *)&buf[i])) / scale_ + min);                                \
         else if (sizeof(type) == sizeof(long long))                                                          \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] = ((type)(*(long long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);   \
+                buf[i] = ((type)(*(long long *)((void *)&buf[i])) / scale_ + min);                           \
         else                                                                                                 \
             HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "cannot find matched integer datatype");               \
     } while (0)
@@ -1606,7 +1604,7 @@ done:
 
 /* postdecompress for floating-point type, variable-minimum-bits method
    success: non-negative, failure: negative 4/15/05 */
-static herr_t
+H5_ATTR_TARGET_CLONES static herr_t
 H5Z__scaleoffset_postdecompress_fd(void *data, unsigned d_nelmts, enum H5Z_scaleoffset_t type,
                                    unsigned filavail, const unsigned cd_values[], uint32_t minbits,
                                    unsigned long long minval, double D_val)
@@ -1730,6 +1728,12 @@ H5Z__scaleoffset_decompress(unsigned char *data, unsigned d_nelmts, unsigned cha
     herr_t   ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_PACKAGE
+
+    /* A whole value at a time where possible (each value's MINBITS bits are
+     * the low bits of a value of the datatype's size, in memory order) */
+    if (H5Z__unpack_bits(data, d_nelmts, p.size, p.mem_order == H5Z_SCALEOFFSET_ORDER_BE, p.minbits, 0,
+                         buffer, buf_size))
+        HGOTO_DONE(SUCCEED);
 
     /* must initialize to zeros */
     for (i = 0; i < d_nelmts * (size_t)p.size; i++)
