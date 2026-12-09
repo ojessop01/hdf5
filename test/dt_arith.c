@@ -1521,6 +1521,184 @@ error:
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_derived_flt_short_mantissa
+ *
+ * Purpose:     Tests converting floating-point types that differ from the
+ *              native type only by a shorter mantissa, and are stored in
+ *              the low bits of a value of the same size, to the native
+ *              type. Applications create such types to store values with
+ *              reduced precision, usually with the N-bit filter.
+ *
+ *              Every bit pattern of a 4-byte type with a 9-bit mantissa,
+ *              and a sample of an 8-byte type with a 21-bit mantissa
+ *              covering every exponent, are converted and compared with
+ *              the value computed from their sign, exponent and mantissa.
+ *              This covers zeros, denormalized values, infinities and
+ *              NaNs. The unused high bits of the source values are set to
+ *              arbitrary values, which must not affect the result.
+ *
+ * Return:      Success:    0
+ *              Failure:    number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_derived_flt_short_mantissa(void)
+{
+    const unsigned flt_msize = 9, dbl_msize = 21;
+    const size_t   flt_nelmts = (size_t)1 << (1 + 8 + flt_msize);
+    const size_t   dbl_nelmts = (size_t)2 * 2048 * 64;
+    hid_t          tid        = H5I_INVALID_HID;
+    uint32_t      *flt_src = NULL, *flt_buf = NULL;
+    uint64_t      *dbl_src = NULL, *dbl_buf = NULL;
+    uint64_t       mant, mant_max, sign_expo, k;
+    int            expo;
+    bool           neg;
+    float          flt_expected, flt_actual;
+    double         dbl_expected, dbl_actual;
+    size_t         i;
+
+    TESTING("conversion of floating-point types with a shortened mantissa");
+
+    /* 4-byte type: 9-bit mantissa at bit 0, 8-bit exponent at bit 9, sign at bit 17 */
+    if ((tid = H5Tcopy(H5T_NATIVE_FLOAT)) < 0)
+        TEST_ERROR;
+    if (H5Tset_fields(tid, (size_t)(8 + flt_msize), (size_t)flt_msize, (size_t)8, (size_t)0,
+                      (size_t)flt_msize) < 0)
+        TEST_ERROR;
+    if (H5Tset_precision(tid, (size_t)(1 + 8 + flt_msize)) < 0)
+        TEST_ERROR;
+    if (H5Tset_offset(tid, (size_t)0) < 0)
+        TEST_ERROR;
+
+    if (NULL == (flt_src = (uint32_t *)malloc(flt_nelmts * sizeof(uint32_t))))
+        TEST_ERROR;
+    if (NULL == (flt_buf = (uint32_t *)malloc(flt_nelmts * sizeof(uint32_t))))
+        TEST_ERROR;
+    for (i = 0; i < flt_nelmts; i++)
+        flt_src[i] = (uint32_t)i | ((uint32_t)(i * 2654435761u) << (1 + 8 + flt_msize));
+    memcpy(flt_buf, flt_src, flt_nelmts * sizeof(uint32_t));
+
+    if (H5Tconvert(tid, H5T_NATIVE_FLOAT, flt_nelmts, flt_buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    for (i = 0; i < flt_nelmts; i++) {
+        mant = flt_src[i] & (((uint32_t)1 << flt_msize) - 1);
+        expo = (int)((flt_src[i] >> flt_msize) & 0xff);
+        neg  = (flt_src[i] >> (8 + flt_msize)) & 1;
+
+        memcpy(&flt_actual, &flt_buf[i], sizeof(float));
+        if (expo == 0xff && mant != 0) {
+            if (!isnan(flt_actual)) {
+                H5_FAILED();
+                printf("    source 0x%08x: expected NaN, got %g\n", (unsigned)flt_src[i], (double)flt_actual);
+                goto error;
+            }
+            continue;
+        }
+        if (expo == 0xff)
+            flt_expected = (float)INFINITY;
+        else if (expo == 0)
+            flt_expected = ldexpf((float)mant, 1 - 127 - (int)flt_msize);
+        else
+            flt_expected = ldexpf((float)(mant | ((uint32_t)1 << flt_msize)), expo - 127 - (int)flt_msize);
+        if (neg)
+            flt_expected = -flt_expected;
+        if (0 != memcmp(&flt_expected, &flt_actual, sizeof(float))) {
+            H5_FAILED();
+            printf("    source 0x%08x: expected %g, got %g\n", (unsigned)flt_src[i], (double)flt_expected,
+                   (double)flt_actual);
+            goto error;
+        }
+    }
+    if (H5Tclose(tid) < 0)
+        TEST_ERROR;
+
+    /* 8-byte type: 21-bit mantissa at bit 0, 11-bit exponent at bit 21, sign at bit 32 */
+    if ((tid = H5Tcopy(H5T_NATIVE_DOUBLE)) < 0)
+        TEST_ERROR;
+    if (H5Tset_fields(tid, (size_t)(11 + dbl_msize), (size_t)dbl_msize, (size_t)11, (size_t)0,
+                      (size_t)dbl_msize) < 0)
+        TEST_ERROR;
+    if (H5Tset_precision(tid, (size_t)(1 + 11 + dbl_msize)) < 0)
+        TEST_ERROR;
+    if (H5Tset_offset(tid, (size_t)0) < 0)
+        TEST_ERROR;
+
+    if (NULL == (dbl_src = (uint64_t *)malloc(dbl_nelmts * sizeof(uint64_t))))
+        TEST_ERROR;
+    if (NULL == (dbl_buf = (uint64_t *)malloc(dbl_nelmts * sizeof(uint64_t))))
+        TEST_ERROR;
+    for (i = 0; i < dbl_nelmts; i++) {
+        sign_expo = i / 64; /* every sign and exponent */
+        k         = i % 64; /* 64 mantissas for each: the extremes and a spread of others */
+        mant_max  = ((uint64_t)1 << dbl_msize) - 1;
+        mant      = (k == 0) ? 0 : (k == 1) ? 1 : (k == 2) ? mant_max : (i * 2654435761u) & mant_max;
+
+        dbl_src[i] = (sign_expo << dbl_msize) | mant | ((uint64_t)(i * 40503u) << (1 + 11 + dbl_msize));
+    }
+    memcpy(dbl_buf, dbl_src, dbl_nelmts * sizeof(uint64_t));
+
+    if (H5Tconvert(tid, H5T_NATIVE_DOUBLE, dbl_nelmts, dbl_buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    for (i = 0; i < dbl_nelmts; i++) {
+        mant = dbl_src[i] & (((uint64_t)1 << dbl_msize) - 1);
+        expo = (int)((dbl_src[i] >> dbl_msize) & 0x7ff);
+        neg  = (dbl_src[i] >> (11 + dbl_msize)) & 1;
+
+        memcpy(&dbl_actual, &dbl_buf[i], sizeof(double));
+        if (expo == 0x7ff && mant != 0) {
+            if (!isnan(dbl_actual)) {
+                H5_FAILED();
+                printf("    source 0x%016llx: expected NaN, got %g\n", (unsigned long long)dbl_src[i],
+                       dbl_actual);
+                goto error;
+            }
+            continue;
+        }
+        if (expo == 0x7ff)
+            dbl_expected = (double)INFINITY;
+        else if (expo == 0)
+            dbl_expected = ldexp((double)mant, 1 - 1023 - (int)dbl_msize);
+        else
+            dbl_expected = ldexp((double)(mant | ((uint64_t)1 << dbl_msize)), expo - 1023 - (int)dbl_msize);
+        if (neg)
+            dbl_expected = -dbl_expected;
+        if (0 != memcmp(&dbl_expected, &dbl_actual, sizeof(double))) {
+            H5_FAILED();
+            printf("    source 0x%016llx: expected %g, got %g\n", (unsigned long long)dbl_src[i],
+                   dbl_expected, dbl_actual);
+            goto error;
+        }
+    }
+    if (H5Tclose(tid) < 0)
+        TEST_ERROR;
+
+    free(flt_src);
+    free(flt_buf);
+    free(dbl_src);
+    free(dbl_buf);
+
+    PASSED();
+
+    return 0;
+
+error:
+    free(flt_src);
+    free(flt_buf);
+    free(dbl_src);
+    free(dbl_buf);
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(tid);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* end test_derived_flt_short_mantissa() */
+
+/*-------------------------------------------------------------------------
  * Function:    test_derived_integer
  *
  * Purpose:     Tests user-defined and query functions of integer types.
@@ -10865,6 +11043,10 @@ main(void)
     /* Test user-defined, query functions and software conversion
      * for user-defined floating-point types */
     nerrors += (unsigned long)test_derived_flt();
+
+    /* Test conversion of floating-point types that only have a shorter
+     * mantissa than the native type */
+    nerrors += (unsigned long)test_derived_flt_short_mantissa();
 
     /* Test user-defined, query functions and software conversion
      * for user-defined integer types */
