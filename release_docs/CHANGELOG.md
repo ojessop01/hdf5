@@ -46,6 +46,13 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Faster scale-offset filter decompression
+
+   The scale-offset filter now decompresses values of up to 8 bytes stored in
+   up to 56 bits one whole value at a time, and computes the power of ten used
+   for floating-point data once instead of for every value. Results are
+   unchanged.
+
 ## Parallel Library
 
 ## Fortran Library
