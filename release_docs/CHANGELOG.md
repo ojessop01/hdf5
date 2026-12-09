@@ -46,6 +46,11 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Faster N-bit filter decompression
+
+   The N-bit filter now decompresses atomic datatypes of up to 8 bytes with up
+   to 56 significant bits one whole value at a time. Results are unchanged.
+
 ## Parallel Library
 
 ## Fortran Library
