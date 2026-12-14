@@ -69,7 +69,7 @@ jobs:
         shell: alpine.sh --root {0}
         working-directory: build
         run: |
-          cmake --build . --target dt_arith dtypes
+          cmake --build . --target dt_arith dtypes HDF5_TEST_LIB_files
 
       - name: Run tests
         shell: alpine.sh --root {0}
