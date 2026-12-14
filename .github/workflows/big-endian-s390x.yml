@@ -13,7 +13,9 @@ permissions:
 
 jobs:
   s390x-big-endian:
-    runs-on: ubuntu-latest
+    # setup-alpine fails with the sudo of the Ubuntu 26.04 image
+    # (jirutka/setup-alpine#39), so use the 24.04 image
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     name: Alpine s390x (big-endian)
 
