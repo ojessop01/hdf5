@@ -208,6 +208,102 @@ H5T__conv_i_i_fast(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf
 }
 
 /*-------------------------------------------------------------------------
+ * Fast path for narrowing same-sign integer conversions (Proposal 1:
+ * Nbit32/36/40/44/48/56). Saturates on overflow, matching H5T__conv_i_i
+ * bit-for-bit without exception callback.
+ *-------------------------------------------------------------------------
+ */
+static bool
+H5T__conv_i_i_narrow_ok(const H5T_t *src, const H5T_t *dst)
+{
+    const H5T_atomic_t *s = &src->shared->u.atomic;
+    const H5T_atomic_t *d = &dst->shared->u.atomic;
+
+    if (src->shared->size == 0 || src->shared->size > 8 || dst->shared->size == 0 || dst->shared->size > 8)
+        return false;
+    if ((s->order != H5T_ORDER_LE && s->order != H5T_ORDER_BE) ||
+        (d->order != H5T_ORDER_LE && d->order != H5T_ORDER_BE))
+        return false;
+    if (s->prec == 0 || s->offset + s->prec > 8 * src->shared->size)
+        return false;
+    if (d->prec == 0 || d->offset != 0 || d->prec > 8 * dst->shared->size)
+        return false;
+    if (d->lsb_pad != H5T_PAD_ZERO || d->msb_pad != H5T_PAD_ZERO)
+        return false;
+    if (s->u.i.sign != d->u.i.sign)
+        return false;
+    if (s->u.i.sign != H5T_SGN_NONE && s->u.i.sign != H5T_SGN_2)
+        return false;
+
+    return d->prec < s->prec;
+}
+
+H5_ATTR_TARGET_CLONES static void
+H5T__conv_i_i_narrow(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf_stride, void *buf)
+{
+    const H5T_atomic_t *s      = &src->shared->u.atomic;
+    const H5T_atomic_t *d      = &dst->shared->u.atomic;
+    const size_t        s_size = src->shared->size, d_size = dst->shared->size;
+    const bool          s_be = (s->order == H5T_ORDER_BE), d_be = (d->order == H5T_ORDER_BE);
+    const unsigned      s_offset  = (unsigned)s->offset;
+    const unsigned      up        = 64 - (unsigned)s->prec;
+    const unsigned      d_prec    = (unsigned)d->prec;
+    const bool          is_signed = (s->u.i.sign == H5T_SGN_2);
+    const uint64_t      d_mask    = (d_prec == 64) ? ~UINT64_C(0) : ((UINT64_C(1) << d_prec) - 1);
+    const int64_t       max_s     = (int64_t)((UINT64_C(1) << (d_prec - 1)) - 1);
+    const int64_t       min_s     = -max_s - 1;
+    ptrdiff_t           s_step, d_step;
+    uint8_t            *sp, *dp;
+
+    if (buf_stride) {
+        sp = dp = (uint8_t *)buf;
+        s_step = d_step = (ptrdiff_t)buf_stride;
+    }
+    else if (d_size <= s_size) {
+        sp = dp = (uint8_t *)buf;
+        s_step  = (ptrdiff_t)s_size;
+        d_step  = (ptrdiff_t)d_size;
+    }
+    else {
+        sp     = (uint8_t *)buf + (nelmts - 1) * s_size;
+        dp     = (uint8_t *)buf + (nelmts - 1) * d_size;
+        s_step = -(ptrdiff_t)s_size;
+        d_step = -(ptrdiff_t)d_size;
+    }
+
+#define H5T_CONV_I_I_NARROW_LOOP(S_SIZE, S_BE, D_SIZE, D_BE)                                                 \
+    if (is_signed) {                                                                                         \
+        for (size_t i = 0; i < nelmts; i++, sp += s_step, dp += d_step) {                                    \
+            int64_t sv = (int64_t)((H5T__conv_i_i_fast_load(sp, S_SIZE, S_BE) >> s_offset) << up) >> up;     \
+            if (sv > max_s)                                                                                  \
+                sv = max_s;                                                                                  \
+            else if (sv < min_s)                                                                             \
+                sv = min_s;                                                                                  \
+            H5T__conv_i_i_fast_store(dp, D_SIZE, D_BE, (uint64_t)sv &d_mask);                                \
+        }                                                                                                    \
+    }                                                                                                        \
+    else {                                                                                                   \
+        for (size_t i = 0; i < nelmts; i++, sp += s_step, dp += d_step) {                                    \
+            uint64_t uv = ((H5T__conv_i_i_fast_load(sp, S_SIZE, S_BE) >> s_offset) << up) >> up;             \
+            if (uv > d_mask)                                                                                 \
+                uv = d_mask;                                                                                 \
+            H5T__conv_i_i_fast_store(dp, D_SIZE, D_BE, uv);                                                  \
+        }                                                                                                    \
+    }
+
+    if (!s_be && !d_be && s_size == 8 && d_size == 8) {
+        H5T_CONV_I_I_NARROW_LOOP(8, false, 8, false)
+    }
+    else if (!s_be && !d_be && s_size == 4 && d_size == 4) {
+        H5T_CONV_I_I_NARROW_LOOP(4, false, 4, false)
+    }
+    else {
+        H5T_CONV_I_I_NARROW_LOOP(s_size, s_be, d_size, d_be)
+    }
+#undef H5T_CONV_I_I_NARROW_LOOP
+}
+
+/*-------------------------------------------------------------------------
  * Function:    H5T__conv_i_i
  *
  * Purpose:     Convert one integer type to another. This is the catch-all
@@ -266,6 +362,10 @@ H5T__conv_i_i(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
              * application's callback would need to see, take the fast path */
             if (NULL == conv_ctx->u.conv.cb_struct.func && H5T__conv_i_i_fast_ok(src, dst)) {
                 H5T__conv_i_i_fast(src, dst, nelmts, buf_stride, buf);
+                break;
+            }
+            if (NULL == conv_ctx->u.conv.cb_struct.func && H5T__conv_i_i_narrow_ok(src, dst)) {
+                H5T__conv_i_i_narrow(src, dst, nelmts, buf_stride, buf);
                 break;
             }
 

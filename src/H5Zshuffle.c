@@ -247,7 +247,30 @@ H5Z__filter_shuffle(unsigned flags, size_t cd_nelmts, const unsigned cd_values[]
             _dest = (unsigned char *)dest;
 
             /* Output; shuffle */
-            for (i = 0; i < bytesoftype; i++) {
+            if (bytesoftype == 2 || bytesoftype == 4 || bytesoftype == 8) {
+                const unsigned char *in     = (const unsigned char *)(*buf);
+                unsigned char       *planes = _dest;
+#define H5Z_SHUFFLE(N)                                                                                       \
+    for (size_t e = 0; e < numofelements; e++)                                                               \
+        for (size_t b = 0; b < (N); b++)                                                                     \
+            planes[b * numofelements + e] = in[e * (N) + b];
+                if (bytesoftype == 2) {
+                    H5Z_SHUFFLE(2)
+                }
+                else if (bytesoftype == 4) {
+                    H5Z_SHUFFLE(4)
+                }
+                else {
+                    H5Z_SHUFFLE(8)
+                }
+#undef H5Z_SHUFFLE
+                _dest = planes + bytesoftype * numofelements;
+                _src  = (unsigned char *)(*buf) + bytesoftype * numofelements + (bytesoftype - 1);
+                i     = bytesoftype;
+            }
+            else
+                i = 0;
+            for (; i < bytesoftype; i++) {
                 _src = ((unsigned char *)(*buf)) + i;
 #define DUFF_GUTS                                                                                            \
     *_dest++ = *_src;                                                                                        \

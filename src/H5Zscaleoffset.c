@@ -365,13 +365,14 @@ H5Z_class3_t H5Z_SCALEOFFSET[1] = {{
 /* Find maximum and minimum values of a buffer with fill value defined for floating-point type */
 #define H5Z_scaleoffset_max_min_3(i, d_nelmts, buf, filval, max, min, D_val)                                 \
     {                                                                                                        \
-        i = 0;                                                                                               \
-        while (i < d_nelmts && fabs((double)(buf[i] - filval)) < pow(10.0, -D_val))                          \
+        const double tol_ = pow(10.0, -D_val);                                                               \
+        i                 = 0;                                                                               \
+        while (i < d_nelmts && fabs((double)(buf[i] - filval)) < tol_)                                       \
             i++;                                                                                             \
         if (i < d_nelmts)                                                                                    \
             min = max = buf[i];                                                                              \
         for (; i < d_nelmts; i++) {                                                                          \
-            if (fabs((double)(buf[i] - filval)) < pow(10.0, -D_val))                                         \
+            if (fabs((double)(buf[i] - filval)) < tol_)                                                      \
                 continue; /* ignore fill value */                                                            \
             if (buf[i] > max)                                                                                \
                 max = buf[i];                                                                                \
@@ -526,34 +527,73 @@ H5Z_class3_t H5Z_SCALEOFFSET[1] = {{
         *minval = (unsigned long long)min;                                                                   \
     } while (0)
 
+/* Exact vectorizable round-half-away-from-zero for non-negative values
+ * (matches lround/llround bit-for-bit, avoiding per-element libm calls). */
+#define H5Z_SO_ROUND_NONNEG_INT(x_)                                                                          \
+    __extension__({                                                                                          \
+        const float v_ = (x_);                                                                               \
+        const float t_ = truncf(v_);                                                                         \
+        (int)t_ + ((v_ - t_) >= 0.5f ? 1 : 0);                                                               \
+    })
+#define H5Z_SO_ROUND_NONNEG_LONG(x_)                                                                         \
+    __extension__({                                                                                          \
+        const double v_ = (x_);                                                                              \
+        const double t_ = trunc(v_);                                                                         \
+        (long)t_ + ((v_ - t_) >= 0.5 ? 1L : 0L);                                                             \
+    })
+#define H5Z_SO_ROUND_NONNEG_LLONG(x_)                                                                        \
+    __extension__({                                                                                          \
+        const double v_ = (x_);                                                                              \
+        const double t_ = trunc(v_);                                                                         \
+        (long long)t_ + ((v_ - t_) >= 0.5 ? 1LL : 0LL);                                                      \
+    })
+
 /* Modify values of data in precompression if fill value defined for floating-point type */
 #define H5Z_scaleoffset_modify_1(i, type, pow_fun, abs_fun, lround_fun, llround_fun, buf, d_nelmts, filval,  \
                                  minbits, min, D_val)                                                        \
     {                                                                                                        \
-        if (sizeof(type) == sizeof(int))                                                                     \
+        const type scale_      = pow_fun((type)10, (type)D_val);                                             \
+        const type inv_tol_    = pow_fun((type)10, (type)-D_val);                                            \
+        const type min_scaled_ = min * scale_;                                                               \
+        if (sizeof(type) == sizeof(int)) {                                                                   \
+            const int fill_code_ = (int)(((unsigned int)1 << *minbits) - 1);                                 \
             for (i = 0; i < d_nelmts; i++) {                                                                 \
-                if (abs_fun(buf[i] - filval) < pow_fun((type)10, (type)-D_val))                              \
-                    *(int *)((void *)&buf[i]) = (int)(((unsigned int)1 << *minbits) - 1);                    \
-                else                                                                                         \
-                    *(int *)((void *)&buf[i]) = (int)lround_fun(buf[i] * pow_fun((type)10, (type)D_val) -    \
-                                                                min * pow_fun((type)10, (type)D_val));       \
+                const type x_ = buf[i];                                                                      \
+                if (abs_fun(x_ - filval) < inv_tol_)                                                         \
+                    *(int *)((void *)&buf[i]) = fill_code_;                                                  \
+                else {                                                                                       \
+                    const type s_ = x_ * scale_ - min_scaled_;                                               \
+                    *(int *)((void *)&buf[i]) =                                                              \
+                        (s_ >= (type)0) ? H5Z_SO_ROUND_NONNEG_INT((float)s_) : (int)lround_fun(s_);          \
+                }                                                                                            \
             }                                                                                                \
-        else if (sizeof(type) == sizeof(long))                                                               \
+        }                                                                                                    \
+        else if (sizeof(type) == sizeof(long)) {                                                             \
+            const long fill_code_ = (long)(((unsigned long)1 << *minbits) - 1);                              \
             for (i = 0; i < d_nelmts; i++) {                                                                 \
-                if (abs_fun(buf[i] - filval) < pow_fun((type)10, (type)-D_val))                              \
-                    *(long *)((void *)&buf[i]) = (long)(((unsigned long)1 << *minbits) - 1);                 \
-                else                                                                                         \
-                    *(long *)((void *)&buf[i]) = lround_fun(buf[i] * pow_fun((type)10, (type)D_val) -        \
-                                                            min * pow_fun((type)10, (type)D_val));           \
+                const type x_ = buf[i];                                                                      \
+                if (abs_fun(x_ - filval) < inv_tol_)                                                         \
+                    *(long *)((void *)&buf[i]) = fill_code_;                                                 \
+                else {                                                                                       \
+                    const type s_ = x_ * scale_ - min_scaled_;                                               \
+                    *(long *)((void *)&buf[i]) =                                                             \
+                        (s_ >= (type)0) ? H5Z_SO_ROUND_NONNEG_LONG((double)s_) : lround_fun(s_);             \
+                }                                                                                            \
             }                                                                                                \
-        else if (sizeof(type) == sizeof(long long))                                                          \
+        }                                                                                                    \
+        else if (sizeof(type) == sizeof(long long)) {                                                        \
+            const long long fill_code_ = (long long)(((unsigned long long)1 << *minbits) - 1);               \
             for (i = 0; i < d_nelmts; i++) {                                                                 \
-                if (abs_fun(buf[i] - filval) < pow_fun((type)10, (type)-D_val))                              \
-                    *(long long *)((void *)&buf[i]) = (long long)(((unsigned long long)1 << *minbits) - 1);  \
-                else                                                                                         \
-                    *(long long *)((void *)&buf[i]) = llround_fun(buf[i] * pow_fun((type)10, (type)D_val) -  \
-                                                                  min * pow_fun((type)10, (type)D_val));     \
+                const type x_ = buf[i];                                                                      \
+                if (abs_fun(x_ - filval) < inv_tol_)                                                         \
+                    *(long long *)((void *)&buf[i]) = fill_code_;                                            \
+                else {                                                                                       \
+                    const type s_ = x_ * scale_ - min_scaled_;                                               \
+                    *(long long *)((void *)&buf[i]) =                                                        \
+                        (s_ >= (type)0) ? H5Z_SO_ROUND_NONNEG_LLONG((double)s_) : llround_fun(s_);           \
+                }                                                                                            \
             }                                                                                                \
+        }                                                                                                    \
         else                                                                                                 \
             HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "cannot find matched integer datatype");               \
     }
@@ -561,18 +601,26 @@ H5Z_class3_t H5Z_SCALEOFFSET[1] = {{
 /* Modify values of data in precompression if fill value undefined for floating-point type */
 #define H5Z_scaleoffset_modify_2(i, type, pow_fun, lround_fun, llround_fun, buf, d_nelmts, min, D_val)       \
     {                                                                                                        \
+        const type scale_      = pow_fun((type)10, (type)D_val);                                             \
+        const type min_scaled_ = min * scale_;                                                               \
         if (sizeof(type) == sizeof(int))                                                                     \
-            for (i = 0; i < d_nelmts; i++)                                                                   \
-                *(int *)((void *)&buf[i]) = (int)lround_fun(buf[i] * pow_fun((type)10, (type)D_val) -        \
-                                                            min * pow_fun((type)10, (type)D_val));           \
+            for (i = 0; i < d_nelmts; i++) {                                                                 \
+                const type s_ = buf[i] * scale_ - min_scaled_;                                               \
+                *(int *)((void *)&buf[i]) =                                                                  \
+                    (s_ >= (type)0) ? H5Z_SO_ROUND_NONNEG_INT((float)s_) : (int)lround_fun(s_);              \
+            }                                                                                                \
         else if (sizeof(type) == sizeof(long))                                                               \
-            for (i = 0; i < d_nelmts; i++)                                                                   \
-                *(long *)((void *)&buf[i]) = lround_fun(buf[i] * pow_fun((type)10, (type)D_val) -            \
-                                                        min * pow_fun((type)10, (type)D_val));               \
+            for (i = 0; i < d_nelmts; i++) {                                                                 \
+                const type s_ = buf[i] * scale_ - min_scaled_;                                               \
+                *(long *)((void *)&buf[i]) =                                                                 \
+                    (s_ >= (type)0) ? H5Z_SO_ROUND_NONNEG_LONG((double)s_) : lround_fun(s_);                 \
+            }                                                                                                \
         else if (sizeof(type) == sizeof(long long))                                                          \
-            for (i = 0; i < d_nelmts; i++)                                                                   \
-                *(long long *)((void *)&buf[i]) = llround_fun(buf[i] * pow_fun((type)10, (type)D_val) -      \
-                                                              min * pow_fun((type)10, (type)D_val));         \
+            for (i = 0; i < d_nelmts; i++) {                                                                 \
+                const type s_ = buf[i] * scale_ - min_scaled_;                                               \
+                *(long long *)((void *)&buf[i]) =                                                            \
+                    (s_ >= (type)0) ? H5Z_SO_ROUND_NONNEG_LLONG((double)s_) : llround_fun(s_);               \
+            }                                                                                                \
         else                                                                                                 \
             HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "cannot find matched integer datatype");               \
     }
@@ -1582,7 +1630,7 @@ H5Z__scaleoffset_postdecompress_i(void *data, unsigned d_nelmts, enum H5Z_scaleo
 
 /* precompress for floating-point type, variable-minimum-bits method
    success: non-negative, failure: negative 4/15/05 */
-static herr_t
+H5_ATTR_TARGET_CLONES static herr_t
 H5Z__scaleoffset_precompress_fd(void *data, unsigned d_nelmts, enum H5Z_scaleoffset_t type, unsigned filavail,
                                 const unsigned cd_values[], uint32_t *minbits, unsigned long long *minval,
                                 double D_val)
@@ -1824,6 +1872,11 @@ H5Z__scaleoffset_compress(unsigned char *data, unsigned d_nelmts, unsigned char 
        bits_to_fill: number of bits to be filled in current byte */
     size_t   i, j;
     unsigned bits_to_fill;
+
+    /* Fast whole-value bit packing */
+    if (H5Z__pack_bits(data, d_nelmts, p.size, p.mem_order == H5Z_SCALEOFFSET_ORDER_BE, p.minbits, 0, buffer,
+                       buffer_size))
+        return;
 
     /* must initialize buffer to be zeros */
     for (j = 0; j < buffer_size; j++)
