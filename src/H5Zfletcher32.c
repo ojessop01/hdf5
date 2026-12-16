@@ -123,27 +123,35 @@ H5Z__filter_fletcher32(unsigned flags, size_t H5_ATTR_UNUSED cd_nelmts,
         /* Compute checksum (can't fail) */
         fletcher = H5_checksum_fletcher32(src, nbytes);
 
-        if (NULL == (outbuf = H5MM_malloc(nbytes + FLETCHER_LEN)))
-            HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, 0,
-                        "unable to allocate Fletcher32 checksum destination buffer");
+        if (*buf_size >= nbytes + FLETCHER_LEN) {
+            /* Fast in-place append when existing buffer already has >= 4 bytes slack */
+            dst = (unsigned char *)(*buf) + nbytes;
+            UINT32ENCODE(dst, fletcher);
+            ret_value = nbytes + FLETCHER_LEN;
+        }
+        else {
+            if (NULL == (outbuf = H5MM_malloc(nbytes + FLETCHER_LEN)))
+                HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, 0,
+                            "unable to allocate Fletcher32 checksum destination buffer");
 
-        dst = (unsigned char *)outbuf;
+            dst = (unsigned char *)outbuf;
 
-        /* Copy raw data */
-        H5MM_memcpy((void *)dst, (void *)(*buf), nbytes);
+            /* Copy raw data */
+            H5MM_memcpy((void *)dst, (void *)(*buf), nbytes);
 
-        /* Append checksum to raw data for storage */
-        dst += nbytes;
-        UINT32ENCODE(dst, fletcher);
+            /* Append checksum to raw data for storage */
+            dst += nbytes;
+            UINT32ENCODE(dst, fletcher);
 
-        /* Free input buffer */
-        H5MM_xfree(*buf);
+            /* Free input buffer */
+            H5MM_xfree(*buf);
 
-        /* Set return values */
-        *buf_size = nbytes + FLETCHER_LEN;
-        *buf      = outbuf;
-        outbuf    = NULL;
-        ret_value = *buf_size;
+            /* Set return values */
+            *buf_size = nbytes + FLETCHER_LEN;
+            *buf      = outbuf;
+            outbuf    = NULL;
+            ret_value = *buf_size;
+        }
     }
 
 done:

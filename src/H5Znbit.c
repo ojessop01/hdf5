@@ -1581,6 +1581,135 @@ H5Z__unpack_bits(unsigned char *data, size_t nelmts, unsigned size, bool big_end
     return true;
 }
 
+/*-------------------------------------------------------------------------
+ * Function:    H5Z__pack_bits
+ *
+ * Purpose:     Pack NELMTS integer or floating-point values of SIZE bytes
+ *              (1 to 8) into a tightly packed MSB-first bitstream, a whole
+ *              value at a time. Symmetric counterpart to H5Z__unpack_bits.
+ *              Used by H5Z__nbit_compress and H5Z__scaleoffset_compress.
+ *
+ * Return:      true if packed; false if parameters are outside fast path.
+ *-------------------------------------------------------------------------
+ */
+H5_ATTR_TARGET_CLONES bool
+H5Z__pack_bits(const unsigned char *data, size_t nelmts, unsigned size, bool big_endian, unsigned precision,
+               unsigned offset, unsigned char *buffer, size_t buffer_size)
+{
+    if (size == 0 || size > 8 || precision == 0 || precision + offset > 8 * size)
+        return false;
+    if (nelmts > (SIZE_MAX - 7) / precision)
+        return false;
+    const size_t out_bytes = (nelmts * (size_t)precision) / 8 + 1;
+    if (out_bytes > buffer_size)
+        return false;
+
+    const uint64_t mask = (precision == 64) ? ~UINT64_C(0) : ((UINT64_C(1) << precision) - 1);
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&                                           \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && defined(__GNUC__)
+#define H5Z_STORE_BE64(P, V)                                                                                 \
+    do {                                                                                                     \
+        uint64_t t_ = __builtin_bswap64((V));                                                                \
+        memcpy((P), &t_, 8);                                                                                 \
+    } while (0)
+#else
+#define H5Z_STORE_BE64(P, V)                                                                                 \
+    do {                                                                                                     \
+        uint64_t v_ = (V);                                                                                   \
+        for (int k_ = 7; k_ >= 0; k_--, v_ >>= 8)                                                            \
+            (P)[k_] = (unsigned char)v_;                                                                     \
+    } while (0)
+#endif
+
+#define H5Z_PACK_LOAD_LE4(P)                                                                                 \
+    __extension__({                                                                                          \
+        uint32_t t_;                                                                                         \
+        memcpy(&t_, (P), 4);                                                                                 \
+        (uint64_t)t_;                                                                                        \
+    })
+#define H5Z_PACK_LOAD_LE8(P)                                                                                 \
+    __extension__({                                                                                          \
+        uint64_t t_;                                                                                         \
+        memcpy(&t_, (P), 8);                                                                                 \
+        t_;                                                                                                  \
+    })
+#define H5Z_PACK_LOAD_LE2(P)                                                                                 \
+    __extension__({                                                                                          \
+        uint16_t t_;                                                                                         \
+        memcpy(&t_, (P), 2);                                                                                 \
+        (uint64_t)t_;                                                                                        \
+    })
+#define H5Z_PACK_LOAD_ANY(P)                                                                                 \
+    __extension__({                                                                                          \
+        uint64_t r_ = 0;                                                                                     \
+        if (big_endian)                                                                                      \
+            for (unsigned k_ = 0; k_ < size; k_++)                                                           \
+                r_ = (r_ << 8) | (P)[k_];                                                                    \
+        else                                                                                                 \
+            for (unsigned k_ = size; k_ > 0; k_--)                                                           \
+                r_ = (r_ << 8) | (P)[k_ - 1];                                                                \
+        r_;                                                                                                  \
+    })
+
+#define H5Z_PACK_LOOP(LOAD_EXPR, ELEM_SIZE)                                                                  \
+    do {                                                                                                     \
+        uint64_t       acc        = 0;                                                                       \
+        unsigned       fill       = 0;                                                                       \
+        unsigned char *out        = buffer;                                                                  \
+        const size_t   safe_bytes = buffer_size >= 8 ? buffer_size - 8 : 0;                                  \
+        unsigned char *safe_end   = buffer + safe_bytes;                                                     \
+        for (size_t i = 0; i < nelmts; i++) {                                                                \
+            uint64_t v = (LOAD_EXPR(data + i * (ELEM_SIZE)) >> offset) & mask;                               \
+            if (fill + precision < 64) {                                                                     \
+                acc |= v << (64 - fill - precision);                                                         \
+                fill += precision;                                                                           \
+            }                                                                                                \
+            else {                                                                                           \
+                unsigned rem  = 64 - fill;                                                                   \
+                unsigned left = precision - rem;                                                             \
+                acc |= v >> left;                                                                            \
+                if (out <= safe_end) {                                                                       \
+                    H5Z_STORE_BE64(out, acc);                                                                \
+                    out += 8;                                                                                \
+                }                                                                                            \
+                else {                                                                                       \
+                    for (int k_ = 7; k_ >= 0 && out < buffer + buffer_size; k_--)                            \
+                        *out++ = (unsigned char)(acc >> (k_ * 8));                                           \
+                }                                                                                            \
+                fill = left;                                                                                 \
+                acc  = left ? (v << (64 - left)) : 0;                                                        \
+            }                                                                                                \
+        }                                                                                                    \
+        unsigned rem_bytes = (fill + 7) / 8;                                                                 \
+        for (unsigned k_ = 0; k_ < rem_bytes; k_++)                                                          \
+            *out++ = (unsigned char)(acc >> (56 - k_ * 8));                                                  \
+        while (out < buffer + buffer_size)                                                                   \
+            *out++ = 0;                                                                                      \
+    } while (0)
+
+    if (!big_endian && size == 4) {
+        H5Z_PACK_LOOP(H5Z_PACK_LOAD_LE4, 4);
+    }
+    else if (!big_endian && size == 8) {
+        H5Z_PACK_LOOP(H5Z_PACK_LOAD_LE8, 8);
+    }
+    else if (!big_endian && size == 2) {
+        H5Z_PACK_LOOP(H5Z_PACK_LOAD_LE2, 2);
+    }
+    else {
+        H5Z_PACK_LOOP(H5Z_PACK_LOAD_ANY, size);
+    }
+
+#undef H5Z_PACK_LOOP
+#undef H5Z_PACK_LOAD_ANY
+#undef H5Z_PACK_LOAD_LE2
+#undef H5Z_PACK_LOAD_LE8
+#undef H5Z_PACK_LOAD_LE4
+#undef H5Z_STORE_BE64
+    return true;
+}
+
 static herr_t
 H5Z__nbit_decompress(unsigned char *data, unsigned d_nelmts, unsigned char *buffer, size_t buffer_size,
                      const unsigned parms[], size_t parms_nelmts)
@@ -1881,6 +2010,23 @@ H5Z__nbit_compress(unsigned char *data, unsigned d_nelmts, unsigned char *buffer
     size_t       buf_len;
     parms_atomic p;
     unsigned     parms_index; /* index in array parms used by compression/decompression functions */
+
+    /* Fast whole-value path for atomic datatypes */
+    if (parms[3] == H5Z_NBIT_ATOMIC) {
+        p.size      = parms[4];
+        p.order     = parms[5];
+        p.precision = parms[6];
+        p.offset    = parms[7];
+        if (d_nelmts > 0 && p.precision <= p.size * 8 && p.precision + p.offset <= p.size * 8) {
+            const size_t packed_size = ((size_t)d_nelmts * (size_t)p.precision) / 8 + 1;
+            if (packed_size <= *buffer_size &&
+                H5Z__pack_bits(data, d_nelmts, p.size, p.order == H5Z_NBIT_ORDER_BE, p.precision, p.offset,
+                               buffer, packed_size)) {
+                *buffer_size = packed_size;
+                return;
+            }
+        }
+    }
 
     /* must initialize buffer to be zeros */
     memset(buffer, 0, *buffer_size);

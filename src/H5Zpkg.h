@@ -55,5 +55,7 @@ H5_DLL herr_t H5Z__unregister(H5Z_filter_t filter_id);
 H5_DLL bool   H5Z__unpack_bits(unsigned char *data, size_t nelmts, unsigned size, bool big_endian,
                                unsigned precision, unsigned offset, const unsigned char *buffer,
                                size_t buffer_size);
+H5_DLL bool   H5Z__pack_bits(const unsigned char *data, size_t nelmts, unsigned size, bool big_endian,
+                             unsigned precision, unsigned offset, unsigned char *buffer, size_t buffer_size);
 
 #endif /* H5Zpkg_H */

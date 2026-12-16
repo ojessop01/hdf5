@@ -27,6 +27,59 @@
 #endif
 #ifdef H5_HAVE_LIBDEFLATE_H
 #include <libdeflate.h>
+#include <pthread.h>
+
+typedef struct H5Z_libdeflate_comp_tls_t {
+    struct libdeflate_compressor *comp;
+    int                           level;
+} H5Z_libdeflate_comp_tls_t;
+
+static pthread_key_t  H5Z_libdeflate_comp_key_g;
+static pthread_once_t H5Z_libdeflate_comp_once_g = PTHREAD_ONCE_INIT;
+static int            H5Z_libdeflate_comp_enabled_g = -1;
+
+static void
+H5Z__libdeflate_comp_destroy(void *p)
+{
+    H5Z_libdeflate_comp_tls_t *c = (H5Z_libdeflate_comp_tls_t *)p;
+    if (c) {
+        if (c->comp)
+            libdeflate_free_compressor(c->comp);
+        free(c);
+    }
+}
+
+static void
+H5Z__libdeflate_comp_key_init(void)
+{
+    (void)pthread_key_create(&H5Z_libdeflate_comp_key_g, H5Z__libdeflate_comp_destroy);
+    const char *env = getenv("H5Z_P1_LIBDEFLATE_COMP");
+    H5Z_libdeflate_comp_enabled_g = (env && env[0] == '0') ? 0 : 1;
+}
+
+static struct libdeflate_compressor *
+H5Z__libdeflate_get_compressor(int level)
+{
+    (void)pthread_once(&H5Z_libdeflate_comp_once_g, H5Z__libdeflate_comp_key_init);
+    if (!H5Z_libdeflate_comp_enabled_g)
+        return NULL;
+    H5Z_libdeflate_comp_tls_t *c =
+        (H5Z_libdeflate_comp_tls_t *)pthread_getspecific(H5Z_libdeflate_comp_key_g);
+    if (!c) {
+        c = (H5Z_libdeflate_comp_tls_t *)calloc(1, sizeof(*c));
+        if (!c)
+            return NULL;
+        c->level = -1;
+        (void)pthread_setspecific(H5Z_libdeflate_comp_key_g, c);
+    }
+    if (!c->comp || c->level != level) {
+        if (c->comp)
+            libdeflate_free_compressor(c->comp);
+        c->comp  = libdeflate_alloc_compressor(level);
+        c->level = c->comp ? level : -1;
+    }
+    return c->comp;
+}
 #endif
 
 /* Local function prototypes */
@@ -230,6 +283,29 @@ H5Z__filter_deflate(unsigned flags, size_t cd_nelmts, const unsigned cd_values[]
 
         /* Set the compression aggression level */
         H5_CHECKED_ASSIGN(aggression, int, cd_values[0], unsigned);
+
+#ifdef H5_HAVE_LIBDEFLATE_H
+        {
+            struct libdeflate_compressor *comp = H5Z__libdeflate_get_compressor(aggression);
+            if (comp) {
+                size_t bound = libdeflate_zlib_compress_bound(comp, nbytes);
+                /* Ensure at least +4 bytes slack so Fletcher-32 can append in-place */
+                size_t alloc_sz = bound + 4;
+                if (NULL == (outbuf = H5MM_malloc(alloc_sz)))
+                    HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, 0,
+                                "unable to allocate libdeflate destination buffer");
+                size_t comp_len = libdeflate_zlib_compress(comp, *buf, nbytes, outbuf, bound);
+                if (comp_len == 0)
+                    HGOTO_ERROR(H5E_PLINE, H5E_CANTINIT, 0, "libdeflate_zlib_compress() failed");
+                H5MM_xfree(*buf);
+                *buf      = outbuf;
+                outbuf    = NULL;
+                *buf_size = alloc_sz;
+                ret_value = comp_len;
+                goto done;
+            }
+        }
+#endif
 
         /* Allocate output (compressed) buffer */
         if (NULL == (outbuf = H5MM_malloc(z_dst_nbytes)))

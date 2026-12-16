@@ -368,6 +368,150 @@ H5T__conv_f_f_fast(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf
 }
 
 /*-------------------------------------------------------------------------
+ * Fast path for narrowing same-exponent floating-point conversions
+ * (Proposal 1: FMantissa9/13, BFloat16, DMantissa9/13/21).
+ * Matches H5T__conv_f_f_loop bit-for-bit without exception callback.
+ *-------------------------------------------------------------------------
+ */
+static bool
+H5T__conv_f_f_narrow_ok(const H5T_t *src, const H5T_t *dst)
+{
+    const H5T_atomic_t *s, *d;
+
+    if (!H5T__conv_f_f_fast_fields_ok(src) || !H5T__conv_f_f_fast_fields_ok(dst))
+        return false;
+    s = &src->shared->u.atomic;
+    d = &dst->shared->u.atomic;
+
+    if (s->u.f.esize != d->u.f.esize || s->u.f.ebias != d->u.f.ebias || d->u.f.msize >= s->u.f.msize)
+        return false;
+    /* Contiguous fields starting at bit 0, zero padding */
+    if (s->offset != 0 || d->offset != 0 || s->u.f.mpos != 0 || d->u.f.mpos != 0)
+        return false;
+    if (s->u.f.mpos + s->u.f.msize != s->u.f.epos || s->u.f.epos + s->u.f.esize != s->u.f.sign)
+        return false;
+    if (d->u.f.mpos + d->u.f.msize != d->u.f.epos || d->u.f.epos + d->u.f.esize != d->u.f.sign)
+        return false;
+    if (s->prec != 1 + s->u.f.esize + s->u.f.msize || d->prec != 1 + d->u.f.esize + d->u.f.msize)
+        return false;
+    if (d->lsb_pad != H5T_PAD_ZERO || d->msb_pad != H5T_PAD_ZERO)
+        return false;
+
+    return true;
+}
+
+static uint64_t
+H5T__conv_f_f_narrow_denorm(uint64_t sign_out, uint64_t m, unsigned s_msize, unsigned d_msize)
+{
+    if (m == 0)
+        return sign_out;
+    unsigned bitno = H5VM_log2_gen(m);
+    int64_t  expo  = 1 - (int64_t)(s_msize - bitno);
+    if (expo < -(int64_t)d_msize)
+        return sign_out;
+    size_t   mrsh   = (size_t)(1 - expo);
+    size_t   msize_ = (bitno > 0) ? (size_t)bitno : 1;
+    uint64_t m_work = (bitno == 0) ? (m & ~UINT64_C(1)) : m;
+    if (msize_ > 0 && mrsh <= d_msize && mrsh + msize_ > d_msize) {
+        size_t cut = mrsh + msize_ - d_msize;
+        if ((m_work >> (cut - 1)) & 1) {
+            size_t   width  = 1 + msize_ - cut;
+            uint64_t wmask  = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
+            uint64_t field  = ((m_work >> (cut - 1)) + 1) & wmask;
+            m_work          = (m_work & ~(wmask << (cut - 1))) | (field << (cut - 1));
+        }
+    }
+    uint64_t dm = 0;
+    if (mrsh == d_msize + 1 || mrsh == d_msize) {
+        dm = 1;
+    }
+    else {
+        dm = UINT64_C(1) << (d_msize - mrsh);
+        if (mrsh + msize_ >= d_msize) {
+            size_t   nbits = d_msize - mrsh;
+            uint64_t nmask = (UINT64_C(1) << nbits) - 1;
+            dm |= (m_work >> (msize_ + mrsh - d_msize)) & nmask;
+        }
+        else {
+            uint64_t nmask = (UINT64_C(1) << msize_) - 1;
+            dm |= (m_work & nmask) << (d_msize - (mrsh + msize_));
+        }
+    }
+    return sign_out | dm;
+}
+
+H5_ATTR_TARGET_CLONES static void
+H5T__conv_f_f_narrow(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf_stride, void *buf)
+{
+    const H5T_atomic_t *s      = &src->shared->u.atomic;
+    const H5T_atomic_t *d      = &dst->shared->u.atomic;
+    const size_t        s_size = src->shared->size, d_size = dst->shared->size;
+    const bool          s_be = (s->order == H5T_ORDER_BE), d_be = (d->order == H5T_ORDER_BE);
+    const bool          forwards = buf_stride || d_size <= s_size;
+    const unsigned      s_sign = (unsigned)s->u.f.sign, d_sign = (unsigned)d->u.f.sign;
+    const unsigned      s_epos = (unsigned)s->u.f.epos, d_epos = (unsigned)d->u.f.epos;
+    const unsigned      s_msize = (unsigned)s->u.f.msize, d_msize = (unsigned)d->u.f.msize;
+    const unsigned      shift = s_msize - d_msize;
+    const uint64_t      emask = (UINT64_C(1) << s->u.f.esize) - 1;
+    const uint64_t      s_efield = emask << s_epos;
+    const uint64_t      s_mmask  = (UINT64_C(1) << s_msize) - 1;
+    const uint64_t      d_mmask  = (UINT64_C(1) << d_msize) - 1;
+    const uint64_t      d_inf    = emask << d_epos;
+    const uint64_t      abs_mask = (UINT64_C(1) << s_sign) - 1;
+    const uint64_t      max_fin  = ((emask - 1) << d_msize) | d_mmask;
+
+#define H5T_CONV_F_F_NARROW_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, SRC, DST)                                     \
+    do {                                                                                                     \
+        T        x     = (T)H5T__conv_f_f_fast_load(SRC, S_SIZE, S_BE);                                      \
+        T        ebits = x & (T)s_efield;                                                                    \
+        T        sout  = (T)(((x >> s_sign) & 1) << d_sign);                                                 \
+        T        y;                                                                                          \
+        if (H5_LIKELY(ebits != 0 && ebits != (T)s_efield)) {                                                 \
+            T xhi = (x & (T)abs_mask) >> shift;                                                              \
+            T rnd = ((x >> (shift - 1)) & (T)1) & (T)(xhi != (T)max_fin);                                    \
+            y     = sout | (xhi + rnd);                                                                      \
+        }                                                                                                    \
+        else if (ebits == 0) {                                                                               \
+            T m = x & (T)s_mmask;                                                                            \
+            y   = (m == 0) ? sout : (T)H5T__conv_f_f_narrow_denorm(sout, m, s_msize, d_msize);               \
+        }                                                                                                    \
+        else {                                                                                               \
+            y = sout | (T)d_inf | ((x & (T)s_mmask) ? (T)d_mmask : (T)0);                                    \
+        }                                                                                                    \
+        H5T__conv_f_f_fast_store(DST, D_SIZE, D_BE, y);                                                      \
+    } while (0)
+
+#define H5T_CONV_F_F_NARROW_LOOP(T, S_SIZE, S_BE, D_SIZE, D_BE)                                              \
+    if (buf_stride)                                                                                          \
+        for (size_t i = 0; i < nelmts; i++)                                                                  \
+            H5T_CONV_F_F_NARROW_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, (uint8_t *)buf + i * buf_stride,          \
+                                    (uint8_t *)buf + i * buf_stride);                                        \
+    else if (forwards)                                                                                       \
+        for (size_t i = 0; i < nelmts; i++)                                                                  \
+            H5T_CONV_F_F_NARROW_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, (uint8_t *)buf + i * (S_SIZE),            \
+                                    (uint8_t *)buf + i * (D_SIZE));                                          \
+    else                                                                                                     \
+        for (size_t i = nelmts; i > 0; i--)                                                                  \
+            H5T_CONV_F_F_NARROW_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, (uint8_t *)buf + (i - 1) * (S_SIZE),      \
+                                    (uint8_t *)buf + (i - 1) * (D_SIZE));
+
+    if (!s_be && !d_be && s_size == 4 && d_size == 4) {
+        H5T_CONV_F_F_NARROW_LOOP(uint32_t, 4, false, 4, false)
+    }
+    else if (!s_be && !d_be && s_size == 8 && d_size == 8) {
+        H5T_CONV_F_F_NARROW_LOOP(uint64_t, 8, false, 8, false)
+    }
+    else if (!s_be && !d_be && s_size == 4 && d_size == 2) {
+        H5T_CONV_F_F_NARROW_LOOP(uint32_t, 4, false, 2, false)
+    }
+    else {
+        H5T_CONV_F_F_NARROW_LOOP(uint64_t, s_size, s_be, d_size, d_be)
+    }
+#undef H5T_CONV_F_F_NARROW_LOOP
+#undef H5T_CONV_F_F_NARROW_ONE
+}
+
+/*-------------------------------------------------------------------------
  * Function:    H5T__conv_f_f
  *
  * Purpose:     Convert one floating point type to another. This is a catch
@@ -424,6 +568,8 @@ H5T__conv_f_f(const H5T_t *src_p, const H5T_t *dst_p, H5T_cdata_t *cdata, const 
              * an application's callback would need to see, take the fast path */
             if (NULL == conv_ctx->u.conv.cb_struct.func && H5T__conv_f_f_fast_ok(src_p, dst_p))
                 H5T__conv_f_f_fast(src_p, dst_p, nelmts, buf_stride, buf);
+            else if (NULL == conv_ctx->u.conv.cb_struct.func && H5T__conv_f_f_narrow_ok(src_p, dst_p))
+                H5T__conv_f_f_narrow(src_p, dst_p, nelmts, buf_stride, buf);
             else if (H5T__conv_f_f_loop(src_p, dst_p, conv_ctx, nelmts, buf_stride, buf) < 0)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "unable to convert data values");
             break;
