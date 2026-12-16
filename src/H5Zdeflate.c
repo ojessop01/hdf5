@@ -35,7 +35,7 @@ typedef struct H5Z_libdeflate_comp_tls_t {
 } H5Z_libdeflate_comp_tls_t;
 
 static pthread_key_t  H5Z_libdeflate_comp_key_g;
-static pthread_once_t H5Z_libdeflate_comp_once_g = PTHREAD_ONCE_INIT;
+static pthread_once_t H5Z_libdeflate_comp_once_g    = PTHREAD_ONCE_INIT;
 static int            H5Z_libdeflate_comp_enabled_g = -1;
 
 static void
@@ -53,7 +53,7 @@ static void
 H5Z__libdeflate_comp_key_init(void)
 {
     (void)pthread_key_create(&H5Z_libdeflate_comp_key_g, H5Z__libdeflate_comp_destroy);
-    const char *env = getenv("H5Z_P1_LIBDEFLATE_COMP");
+    const char *env               = getenv("H5Z_P1_LIBDEFLATE_COMP");
     H5Z_libdeflate_comp_enabled_g = (env && env[0] == '0') ? 0 : 1;
 }
 

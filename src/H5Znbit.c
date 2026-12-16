@@ -1626,7 +1626,7 @@ H5Z__pack_bits(const unsigned char *data, size_t nelmts, unsigned size, bool big
     __extension__({                                                                                          \
         uint32_t t_;                                                                                         \
         memcpy(&t_, (P), 4);                                                                                 \
-        (uint64_t)t_;                                                                                        \
+        (uint64_t) t_;                                                                                       \
     })
 #define H5Z_PACK_LOAD_LE8(P)                                                                                 \
     __extension__({                                                                                          \
@@ -1638,7 +1638,7 @@ H5Z__pack_bits(const unsigned char *data, size_t nelmts, unsigned size, bool big
     __extension__({                                                                                          \
         uint16_t t_;                                                                                         \
         memcpy(&t_, (P), 2);                                                                                 \
-        (uint64_t)t_;                                                                                        \
+        (uint64_t) t_;                                                                                       \
     })
 #define H5Z_PACK_LOAD_ANY(P)                                                                                 \
     __extension__({                                                                                          \

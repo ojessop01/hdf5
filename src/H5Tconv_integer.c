@@ -241,13 +241,13 @@ H5T__conv_i_i_narrow_ok(const H5T_t *src, const H5T_t *dst)
 H5_ATTR_TARGET_CLONES static void
 H5T__conv_i_i_narrow(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t buf_stride, void *buf)
 {
-    const H5T_atomic_t *s        = &src->shared->u.atomic;
-    const H5T_atomic_t *d        = &dst->shared->u.atomic;
-    const size_t        s_size   = src->shared->size, d_size = dst->shared->size;
-    const bool          s_be     = (s->order == H5T_ORDER_BE), d_be = (d->order == H5T_ORDER_BE);
-    const unsigned      s_offset = (unsigned)s->offset;
-    const unsigned      up       = 64 - (unsigned)s->prec;
-    const unsigned      d_prec   = (unsigned)d->prec;
+    const H5T_atomic_t *s      = &src->shared->u.atomic;
+    const H5T_atomic_t *d      = &dst->shared->u.atomic;
+    const size_t        s_size = src->shared->size, d_size = dst->shared->size;
+    const bool          s_be = (s->order == H5T_ORDER_BE), d_be = (d->order == H5T_ORDER_BE);
+    const unsigned      s_offset  = (unsigned)s->offset;
+    const unsigned      up        = 64 - (unsigned)s->prec;
+    const unsigned      d_prec    = (unsigned)d->prec;
     const bool          is_signed = (s->u.i.sign == H5T_SGN_2);
     const uint64_t      d_mask    = (d_prec == 64) ? ~UINT64_C(0) : ((UINT64_C(1) << d_prec) - 1);
     const int64_t       max_s     = (int64_t)((UINT64_C(1) << (d_prec - 1)) - 1);
@@ -279,7 +279,7 @@ H5T__conv_i_i_narrow(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t b
                 sv = max_s;                                                                                  \
             else if (sv < min_s)                                                                             \
                 sv = min_s;                                                                                  \
-            H5T__conv_i_i_fast_store(dp, D_SIZE, D_BE, (uint64_t)sv & d_mask);                               \
+            H5T__conv_i_i_fast_store(dp, D_SIZE, D_BE, (uint64_t)sv &d_mask);                                \
         }                                                                                                    \
     }                                                                                                        \
     else {                                                                                                   \

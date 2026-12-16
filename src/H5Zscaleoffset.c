@@ -366,7 +366,7 @@ H5Z_class3_t H5Z_SCALEOFFSET[1] = {{
 #define H5Z_scaleoffset_max_min_3(i, d_nelmts, buf, filval, max, min, D_val)                                 \
     {                                                                                                        \
         const double tol_ = pow(10.0, -D_val);                                                               \
-        i = 0;                                                                                               \
+        i                 = 0;                                                                               \
         while (i < d_nelmts && fabs((double)(buf[i] - filval)) < tol_)                                       \
             i++;                                                                                             \
         if (i < d_nelmts)                                                                                    \

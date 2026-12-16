@@ -415,10 +415,10 @@ H5T__conv_f_f_narrow_denorm(uint64_t sign_out, uint64_t m, unsigned s_msize, uns
     if (msize_ > 0 && mrsh <= d_msize && mrsh + msize_ > d_msize) {
         size_t cut = mrsh + msize_ - d_msize;
         if ((m_work >> (cut - 1)) & 1) {
-            size_t   width  = 1 + msize_ - cut;
-            uint64_t wmask  = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
-            uint64_t field  = ((m_work >> (cut - 1)) + 1) & wmask;
-            m_work          = (m_work & ~(wmask << (cut - 1))) | (field << (cut - 1));
+            size_t   width = 1 + msize_ - cut;
+            uint64_t wmask = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
+            uint64_t field = ((m_work >> (cut - 1)) + 1) & wmask;
+            m_work         = (m_work & ~(wmask << (cut - 1))) | (field << (cut - 1));
         }
     }
     uint64_t dm = 0;
@@ -451,8 +451,8 @@ H5T__conv_f_f_narrow(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t b
     const unsigned      s_sign = (unsigned)s->u.f.sign, d_sign = (unsigned)d->u.f.sign;
     const unsigned      s_epos = (unsigned)s->u.f.epos, d_epos = (unsigned)d->u.f.epos;
     const unsigned      s_msize = (unsigned)s->u.f.msize, d_msize = (unsigned)d->u.f.msize;
-    const unsigned      shift = s_msize - d_msize;
-    const uint64_t      emask = (UINT64_C(1) << s->u.f.esize) - 1;
+    const unsigned      shift    = s_msize - d_msize;
+    const uint64_t      emask    = (UINT64_C(1) << s->u.f.esize) - 1;
     const uint64_t      s_efield = emask << s_epos;
     const uint64_t      s_mmask  = (UINT64_C(1) << s_msize) - 1;
     const uint64_t      d_mmask  = (UINT64_C(1) << d_msize) - 1;
@@ -462,10 +462,10 @@ H5T__conv_f_f_narrow(const H5T_t *src, const H5T_t *dst, size_t nelmts, size_t b
 
 #define H5T_CONV_F_F_NARROW_ONE(T, S_SIZE, S_BE, D_SIZE, D_BE, SRC, DST)                                     \
     do {                                                                                                     \
-        T        x     = (T)H5T__conv_f_f_fast_load(SRC, S_SIZE, S_BE);                                      \
-        T        ebits = x & (T)s_efield;                                                                    \
-        T        sout  = (T)(((x >> s_sign) & 1) << d_sign);                                                 \
-        T        y;                                                                                          \
+        T x     = (T)H5T__conv_f_f_fast_load(SRC, S_SIZE, S_BE);                                             \
+        T ebits = x & (T)s_efield;                                                                           \
+        T sout  = (T)(((x >> s_sign) & 1) << d_sign);                                                        \
+        T y;                                                                                                 \
         if (H5_LIKELY(ebits != 0 && ebits != (T)s_efield)) {                                                 \
             T xhi = (x & (T)abs_mask) >> shift;                                                              \
             T rnd = ((x >> (shift - 1)) & (T)1) & (T)(xhi != (T)max_fin);                                    \
