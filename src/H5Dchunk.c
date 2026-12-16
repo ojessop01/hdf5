@@ -327,6 +327,11 @@ typedef struct H5D_threaded_chunk_info_t {
     void              *chunk;              /* Chunk buffer */
     hsize_t            src_accessed_bytes; /* Number of bytes accessed in the chunk */
     H5D_dset_io_info_t chk_dset_io_info;   /* Temporary dataset I/O info for individual chunk I/O */
+    /* Proposal 2: lock-free contiguous scatter/convert metadata */
+    bool   direct_scatter; /* Whether chunk maps contiguously to memory */
+    size_t chk_byte_off;   /* Byte offset inside unfiltered chunk */
+    size_t mem_byte_off;   /* Byte offset inside user buffer */
+    size_t copy_nelmts;    /* Number of elements to copy/convert */
 } H5D_threaded_chunk_info_t;
 
 /* Dataset-global information about an internally concurrent operation */
@@ -345,7 +350,50 @@ typedef struct H5D_threaded_io_info_t {
     hid_t                      dxpl_id;       /* Dataset transfer property list ID */
     H5Z_EDC_t                  err_detect;    /* Error detection setting for the filter pipeline */
     H5Z_cb_t                   filter_cb;     /* Filter callback for the filter pipeline */
+    /* Proposal 2: lock-free pread, scatter/convert, and rdcc bypass */
+    int     direct_pread_fd;    /* Raw POSIX fd for stateless pread, or -1 */
+    haddr_t direct_base_addr;   /* File base address for pread offset */
+    bool    can_direct_scatter; /* Whether lock-free scatter/convert is eligible */
+    bool    skip_rdcc_cache;    /* Bypass rdcc insertion for full-chunk reads */
 } H5D_threaded_io_info_t;
+
+/* Helper: check if a dataspace selection is a single contiguous block in C row-major
+ * order and compute its starting linear element offset. */
+static bool
+H5D__space_single_contig_offset(const H5S_t *space, size_t *out_elem_off)
+{
+    H5S_sel_type stype = H5S_GET_SELECT_TYPE(space);
+    if (stype == H5S_SEL_ALL) {
+        *out_elem_off = 0;
+        return true;
+    }
+    if (stype != H5S_SEL_HYPERSLABS)
+        return false;
+    if (!H5S_SELECT_IS_REGULAR(space) || !H5S_SELECT_IS_SINGLE(space))
+        return false;
+
+    hsize_t dims[H5S_MAX_RANK], start[H5S_MAX_RANK], end[H5S_MAX_RANK];
+    int     ndims = H5S_get_simple_extent_dims(space, dims, NULL);
+    if (ndims <= 0)
+        return false;
+    if (H5S_SELECT_BOUNDS(space, start, end) < 0)
+        return false;
+
+    /* A box [start..end] is contiguous in C order iff every inner dim k > 0
+     * spans [0..dims[k]-1] whenever any outer dim has span > 1. */
+    bool outer_multi = (start[0] != end[0]);
+    for (int k = 1; k < ndims; k++) {
+        if (outer_multi && (start[k] != 0 || end[k] + 1 != dims[k]))
+            return false;
+        if (start[k] != end[k])
+            outer_multi = true;
+    }
+    hsize_t lin = 0;
+    for (int k = 0; k < ndims; k++)
+        lin = lin * dims[k] + start[k];
+    *out_elem_off = (size_t)lin;
+    return true;
+}
 #endif /* H5_HAVE_THREADS */
 
 /********************/
@@ -3280,6 +3328,49 @@ H5D__chunk_read(H5D_io_info_t *io_info, H5D_dset_io_info_t *dset_info)
                     HGOTO_ERROR(H5E_DATASET, H5E_CANTGET, FAIL, "can't get error detection info");
                 if (H5CX_get_filter_cb(&threaded_io_info->filter_cb) < 0)
                     HGOTO_ERROR(H5E_DATASET, H5E_CANTGET, FAIL, "can't get I/O filter callback function");
+
+                /* Proposal 2: set up lock-free pread, lock-free scatter/convert, and rdcc bypass */
+                threaded_io_info->direct_pread_fd    = -1;
+                threaded_io_info->direct_base_addr   = 0;
+                threaded_io_info->can_direct_scatter = false;
+                threaded_io_info->skip_rdcc_cache    = false;
+                {
+                    const char *e_pread       = getenv("H5D_P2_LOCKFREE_PREAD");
+                    const char *e_scatter     = getenv("H5D_P2_LOCKFREE_SCATTER");
+                    bool        allow_pread   = !(e_pread && e_pread[0] == '0');
+                    bool        allow_scatter = !(e_scatter && e_scatter[0] == '0');
+
+                    /* Check if sec2 read-only file -> stateless pread is safe */
+                    if (allow_pread) {
+                        H5F_shared_t *f_sh = H5F_SHARED(dset_info->dset->oloc.file);
+                        H5FD_t       *lf   = NULL;
+                        if (!(H5F_shared_get_intent(f_sh) & H5F_ACC_RDWR) &&
+                            H5F_shared_get_file_driver(f_sh, &lf) >= 0 && lf && lf->cls && lf->cls->name &&
+                            strcmp(lf->cls->name, "sec2") == 0) {
+                            void *vh = NULL;
+                            if (H5FD_get_vfd_handle(lf, H5P_DEFAULT, &vh) >= 0 && vh) {
+                                threaded_io_info->direct_pread_fd  = *(int *)vh;
+                                threaded_io_info->direct_base_addr = H5FD_get_base_addr(lf);
+                            }
+                        }
+                    }
+
+                    /* Check if lock-free contiguous scatter/convert is eligible */
+                    if (allow_scatter) {
+                        H5T_conv_cb_t conv_cb = {NULL, NULL};
+                        (void)H5CX_get_dt_conv_cb(&conv_cb);
+                        const H5D_type_info_t *ti = &dset_info->type_info;
+                        if (ti->is_xform_noop && ti->need_bkg == H5T_BKG_NO && conv_cb.func == NULL &&
+                            (ti->is_conv_noop || (ti->tpath && !H5T_path_is_app(ti->tpath) &&
+                                                  ti->dst_type_size <= ti->src_type_size))) {
+                            threaded_io_info->can_direct_scatter = true;
+                        }
+                    }
+
+                    /* Skip pinning full-chunk reads into rdcc */
+                    if (allow_scatter && H5S_GET_SELECT_TYPE(dset_info->file_space) == H5S_SEL_ALL)
+                        threaded_io_info->skip_rdcc_cache = true;
+                }
             }
         }
 #endif /* H5_HAVE_THREADS */
@@ -3414,6 +3505,19 @@ H5D__chunk_read(H5D_io_info_t *io_info, H5D_dset_io_info_t *dset_info)
                             chunk_info->piece_points;
                         threaded_io_info->chunk_info[threaded_io_info->num_chunks].src_accessed_bytes =
                             src_accessed_bytes;
+                        threaded_io_info->chunk_info[threaded_io_info->num_chunks].direct_scatter = false;
+                        if (threaded_io_info->can_direct_scatter) {
+                            size_t f_off = 0, m_off = 0;
+                            if (H5D__space_single_contig_offset(chunk_info->fspace, &f_off) &&
+                                H5D__space_single_contig_offset(chunk_info->mspace, &m_off)) {
+                                H5D_threaded_chunk_info_t *tci =
+                                    &threaded_io_info->chunk_info[threaded_io_info->num_chunks];
+                                tci->direct_scatter = true;
+                                tci->chk_byte_off   = f_off * dset_info->type_info.src_type_size;
+                                tci->mem_byte_off   = m_off * dset_info->type_info.dst_type_size;
+                                tci->copy_nelmts    = (size_t)chunk_info->piece_points;
+                            }
+                        }
                         threaded_io_info->num_chunks++;
                     }
                     else
@@ -3524,6 +3628,9 @@ H5D__chunk_read(H5D_io_info_t *io_info, H5D_dset_io_info_t *dset_info)
 
                 /* Unlock all chunks */
                 for (size_t i = 0; i < threaded_io_info->num_chunks; i++) {
+                    if (threaded_io_info->chunk_info[i].chunk == NULL &&
+                        UINT_MAX == threaded_io_info->chunk_info[i].udata.idx_hint)
+                        continue; /* Already freed on worker thread */
                     if (H5_UNLIKELY(
                             H5D__chunk_unlock(io_info, dset_info, &threaded_io_info->chunk_info[i].udata,
                                               false, threaded_io_info->chunk_info[i].chunk,
@@ -3703,28 +3810,50 @@ H5D__chunk_thread_read(void *_threaded_chunk_info)
             (threaded_chunk_info->chunk = H5D__chunk_mem_alloc(buf_alloc, threaded_chunk_info->old_pline)))
             HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, FAIL, "memory allocation failed for raw data chunk");
 
-    /* Lock internal mutex */
-    if (H5_UNLIKELY(H5TS_internal_lock() < 0))
-        HGOTO_ERROR(H5E_DATASET, H5E_CANTLOCK, FAIL, "can't lock internal mutex");
-    mutex_held = true;
+    /* Proposal 2: lock-free stateless POSIX pread when eligible */
+    if (threaded_chunk_info->threaded_io_info->direct_pread_fd >= 0 && threaded_chunk_info->old_pline &&
+        threaded_chunk_info->old_pline->nused) {
+        int      fd  = threaded_chunk_info->threaded_io_info->direct_pread_fd;
+        off_t    off = (off_t)(threaded_chunk_info->threaded_io_info->direct_base_addr +
+                            threaded_chunk_info->udata.chunk_block.offset);
+        uint8_t *dst = (uint8_t *)threaded_chunk_info->chunk;
+        size_t   rem = threaded_chunk_info->udata.chunk_block.length;
+        while (rem > 0) {
+            ssize_t n = pread(fd, dst, rem, off);
+            if (H5_UNLIKELY(n <= 0)) {
+                if (n < 0 && errno == EINTR)
+                    continue;
+                HGOTO_ERROR(H5E_IO, H5E_READERROR, FAIL, "lock-free pread failed for raw data chunk");
+            }
+            dst += (size_t)n;
+            off += (off_t)n;
+            rem -= (size_t)n;
+        }
+    }
+    else {
+        /* Lock internal mutex */
+        if (H5_UNLIKELY(H5TS_internal_lock() < 0))
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTLOCK, FAIL, "can't lock internal mutex");
+        mutex_held = true;
 
-    /* Allocate unfiltered chunk */
-    if (!(threaded_chunk_info->old_pline && threaded_chunk_info->old_pline->nused))
-        if (NULL ==
-            (threaded_chunk_info->chunk = H5D__chunk_mem_alloc(buf_alloc, threaded_chunk_info->old_pline)))
-            HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, FAIL, "memory allocation failed for raw data chunk");
+        /* Allocate unfiltered chunk */
+        if (!(threaded_chunk_info->old_pline && threaded_chunk_info->old_pline->nused))
+            if (NULL == (threaded_chunk_info->chunk =
+                             H5D__chunk_mem_alloc(buf_alloc, threaded_chunk_info->old_pline)))
+                HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, FAIL, "memory allocation failed for raw data chunk");
 
-    /* Read chunk from disk */
-    if (H5_UNLIKELY(H5F_shared_block_read(H5F_SHARED(threaded_chunk_info->chk_dset_io_info.dset->oloc.file),
-                                          H5FD_MEM_DRAW, threaded_chunk_info->udata.chunk_block.offset,
-                                          threaded_chunk_info->udata.chunk_block.length,
-                                          threaded_chunk_info->chunk) < 0))
-        HGOTO_ERROR(H5E_IO, H5E_READERROR, FAIL, "unable to read raw data chunk");
+        /* Read chunk from disk */
+        if (H5_UNLIKELY(H5F_shared_block_read(
+                            H5F_SHARED(threaded_chunk_info->chk_dset_io_info.dset->oloc.file), H5FD_MEM_DRAW,
+                            threaded_chunk_info->udata.chunk_block.offset,
+                            threaded_chunk_info->udata.chunk_block.length, threaded_chunk_info->chunk) < 0))
+            HGOTO_ERROR(H5E_IO, H5E_READERROR, FAIL, "unable to read raw data chunk");
 
-    /* Unlock internal mutex */
-    if (H5_UNLIKELY(H5TS_internal_unlock() < 0))
-        HGOTO_ERROR(H5E_DATASET, H5E_CANTUNLOCK, FAIL, "can't unlock internal mutex");
-    mutex_held = false;
+        /* Unlock internal mutex */
+        if (H5_UNLIKELY(H5TS_internal_unlock() < 0))
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTUNLOCK, FAIL, "can't unlock internal mutex");
+        mutex_held = false;
+    }
 
     if (threaded_chunk_info->old_pline) {
         /* Perform filter pipeline. Defer going to done on error so the chunk cache is always patched. */
@@ -3767,22 +3896,69 @@ H5D__chunk_thread_read(void *_threaded_chunk_info)
     cpt_store.compact.dirty                     = &cpt_dirty;
     threaded_chunk_info->chk_dset_io_info.store = &cpt_store;
 
-    /* Lock internal mutex */
-    if (H5_UNLIKELY(H5TS_internal_lock() < 0))
-        HGOTO_ERROR(H5E_DATASET, H5E_CANTLOCK, FAIL, "can't lock internal mutex");
-    mutex_held = true;
+    /* Proposal 2: lock-free contiguous scatter and in-place type conversion */
+    if (threaded_chunk_info->direct_scatter) {
+        const H5D_type_info_t *ti = &threaded_chunk_info->threaded_io_info->dset_info->type_info;
+        uint8_t *src_p            = (uint8_t *)threaded_chunk_info->chunk + threaded_chunk_info->chk_byte_off;
+        uint8_t *dst_p            = (uint8_t *)threaded_chunk_info->threaded_io_info->dset_info->buf.vp +
+                         threaded_chunk_info->mem_byte_off;
+        size_t nelmts = threaded_chunk_info->copy_nelmts;
 
-    /* Scatter data from chunk buffer to application buffer. Even though this is protected by a mutex it must
-     * still not interfere with the threads in H5Z_pipeline() */
-    if (H5_UNLIKELY((threaded_chunk_info->threaded_io_info->dset_info->io_ops.single_read)(
-                        &threaded_chunk_info->threaded_io_info->cpt_io_info,
-                        &threaded_chunk_info->chk_dset_io_info) < 0))
-        HGOTO_ERROR(H5E_DATASET, H5E_READERROR, FAIL, "chunked read failed");
+        if (ti->is_conv_noop) {
+            memcpy(dst_p, src_p, nelmts * ti->src_type_size);
+        }
+        else if (ti->dst_type_size == ti->src_type_size) {
+            /* Single copy directly into destination, then convert in-place in L1/L2 cache */
+            memcpy(dst_p, src_p, nelmts * ti->src_type_size);
+            if (H5_UNLIKELY(H5T_convert_local(ti->tpath, ti->src_type, ti->dst_type, nelmts, dst_p) < 0))
+                HGOTO_ERROR(H5E_DATASET, H5E_CANTCONVERT, FAIL, "lock-free datatype conversion failed");
+        }
+        else if (UINT_MAX == threaded_chunk_info->udata.idx_hint) {
+            /* Uncached chunk: convert in-place in chunk buffer, then single copy to destination */
+            if (H5_UNLIKELY(H5T_convert_local(ti->tpath, ti->src_type, ti->dst_type, nelmts, src_p) < 0))
+                HGOTO_ERROR(H5E_DATASET, H5E_CANTCONVERT, FAIL, "lock-free datatype conversion failed");
+            memcpy(dst_p, src_p, nelmts * ti->dst_type_size);
+        }
+        else {
+            /* Fallback for cached chunk with shrinking conversion */
+            if (H5_UNLIKELY(H5TS_internal_lock() < 0))
+                HGOTO_ERROR(H5E_DATASET, H5E_CANTLOCK, FAIL, "can't lock internal mutex");
+            mutex_held = true;
+            if (H5_UNLIKELY((threaded_chunk_info->threaded_io_info->dset_info->io_ops.single_read)(
+                                &threaded_chunk_info->threaded_io_info->cpt_io_info,
+                                &threaded_chunk_info->chk_dset_io_info) < 0))
+                HGOTO_ERROR(H5E_DATASET, H5E_READERROR, FAIL, "chunked read failed");
+            if (H5_UNLIKELY(H5TS_internal_unlock() < 0))
+                HGOTO_ERROR(H5E_DATASET, H5E_CANTUNLOCK, FAIL, "can't unlock internal mutex");
+            mutex_held = false;
+        }
+    }
+    else {
+        /* Lock internal mutex */
+        if (H5_UNLIKELY(H5TS_internal_lock() < 0))
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTLOCK, FAIL, "can't lock internal mutex");
+        mutex_held = true;
 
-    /* Unlock internal mutex */
-    if (H5_UNLIKELY(H5TS_internal_unlock() < 0))
-        HGOTO_ERROR(H5E_DATASET, H5E_CANTUNLOCK, FAIL, "can't unlock internal mutex");
-    mutex_held = false;
+        /* Scatter data from chunk buffer to application buffer. Even though this is protected by a mutex it
+         * must still not interfere with the threads in H5Z_pipeline() */
+        if (H5_UNLIKELY((threaded_chunk_info->threaded_io_info->dset_info->io_ops.single_read)(
+                            &threaded_chunk_info->threaded_io_info->cpt_io_info,
+                            &threaded_chunk_info->chk_dset_io_info) < 0))
+            HGOTO_ERROR(H5E_DATASET, H5E_READERROR, FAIL, "chunked read failed");
+
+        /* Unlock internal mutex */
+        if (H5_UNLIKELY(H5TS_internal_unlock() < 0))
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTUNLOCK, FAIL, "can't unlock internal mutex");
+        mutex_held = false;
+    }
+
+    /* Immediately free uncached filtered chunk on the worker thread instead of holding
+     * all chunks in memory until H5Dread completes. */
+    if (UINT_MAX == threaded_chunk_info->udata.idx_hint && threaded_chunk_info->chunk &&
+        threaded_chunk_info->old_pline && threaded_chunk_info->old_pline->nused) {
+        threaded_chunk_info->chunk =
+            H5D__chunk_mem_xfree(threaded_chunk_info->chunk, threaded_chunk_info->old_pline);
+    }
 
     if (H5_UNLIKELY(H5CX_pop(false) < 0))
         HDONE_ERROR(H5E_SYM, H5E_CANTRESET, FAIL, "can't reset API context");
@@ -5576,7 +5752,11 @@ H5D__chunk_lock(const H5D_io_info_t H5_ATTR_NDEBUG_UNUSED *io_info, const H5D_ds
         }     /* end else */
 
         /* See if the chunk can be cached */
-        if (rdcc->nslots > 0 && chunk_size <= rdcc->nbytes_max) {
+        if (rdcc->nslots > 0 && chunk_size <= rdcc->nbytes_max
+#ifdef H5_HAVE_THREADS
+            && !(threaded_io_info && threaded_io_info->skip_rdcc_cache)
+#endif
+        ) {
             /* Calculate the index */
             udata->idx_hint = H5D__chunk_hash_val(dset->shared, udata->common.scaled);
 

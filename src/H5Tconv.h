@@ -163,6 +163,9 @@ typedef struct H5T_subset_info_t {
 
 H5_DLL herr_t H5T_convert(H5T_path_t *tpath, const H5T_t *src_type, const H5T_t *dst_type, size_t nelmts,
                           size_t buf_stride, size_t bkg_stride, void *buf, void *bkg);
+H5_DLL bool   H5T_path_is_app(const H5T_path_t *p);
+H5_DLL herr_t H5T_convert_local(const H5T_path_t *tpath, const H5T_t *src_type, const H5T_t *dst_type,
+                                size_t nelmts, void *buf);
 
 /* Helper function for H5T_convert that accepts a pointer to a H5T_conv_ctx_t structure */
 H5_DLL herr_t H5T_convert_with_ctx(H5T_path_t *tpath, const H5T_t *src_type, const H5T_t *dst_type,
