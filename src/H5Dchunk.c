@@ -328,10 +328,10 @@ typedef struct H5D_threaded_chunk_info_t {
     hsize_t            src_accessed_bytes; /* Number of bytes accessed in the chunk */
     H5D_dset_io_info_t chk_dset_io_info;   /* Temporary dataset I/O info for individual chunk I/O */
     /* Proposal 2: lock-free contiguous scatter/convert metadata */
-    bool               direct_scatter;     /* Whether chunk maps contiguously to memory */
-    size_t             chk_byte_off;       /* Byte offset inside unfiltered chunk */
-    size_t             mem_byte_off;       /* Byte offset inside user buffer */
-    size_t             copy_nelmts;        /* Number of elements to copy/convert */
+    bool   direct_scatter; /* Whether chunk maps contiguously to memory */
+    size_t chk_byte_off;   /* Byte offset inside unfiltered chunk */
+    size_t mem_byte_off;   /* Byte offset inside user buffer */
+    size_t copy_nelmts;    /* Number of elements to copy/convert */
 } H5D_threaded_chunk_info_t;
 
 /* Dataset-global information about an internally concurrent operation */
@@ -351,10 +351,10 @@ typedef struct H5D_threaded_io_info_t {
     H5Z_EDC_t                  err_detect;    /* Error detection setting for the filter pipeline */
     H5Z_cb_t                   filter_cb;     /* Filter callback for the filter pipeline */
     /* Proposal 2: lock-free pread, scatter/convert, and rdcc bypass */
-    int                        direct_pread_fd;   /* Raw POSIX fd for stateless pread, or -1 */
-    haddr_t                    direct_base_addr;  /* File base address for pread offset */
-    bool                       can_direct_scatter;/* Whether lock-free scatter/convert is eligible */
-    bool                       skip_rdcc_cache;   /* Bypass rdcc insertion for full-chunk reads */
+    int     direct_pread_fd;    /* Raw POSIX fd for stateless pread, or -1 */
+    haddr_t direct_base_addr;   /* File base address for pread offset */
+    bool    can_direct_scatter; /* Whether lock-free scatter/convert is eligible */
+    bool    skip_rdcc_cache;    /* Bypass rdcc insertion for full-chunk reads */
 } H5D_threaded_io_info_t;
 
 /* Helper: check if a dataspace selection is a single contiguous block in C row-major
@@ -3335,10 +3335,10 @@ H5D__chunk_read(H5D_io_info_t *io_info, H5D_dset_io_info_t *dset_info)
                 threaded_io_info->can_direct_scatter = false;
                 threaded_io_info->skip_rdcc_cache    = false;
                 {
-                    const char *e_pread   = getenv("H5D_P2_LOCKFREE_PREAD");
-                    const char *e_scatter = getenv("H5D_P2_LOCKFREE_SCATTER");
-                    bool allow_pread      = !(e_pread && e_pread[0] == '0');
-                    bool allow_scatter    = !(e_scatter && e_scatter[0] == '0');
+                    const char *e_pread       = getenv("H5D_P2_LOCKFREE_PREAD");
+                    const char *e_scatter     = getenv("H5D_P2_LOCKFREE_SCATTER");
+                    bool        allow_pread   = !(e_pread && e_pread[0] == '0');
+                    bool        allow_scatter = !(e_scatter && e_scatter[0] == '0');
 
                     /* Check if sec2 read-only file -> stateless pread is safe */
                     if (allow_pread) {
@@ -3361,9 +3361,8 @@ H5D__chunk_read(H5D_io_info_t *io_info, H5D_dset_io_info_t *dset_info)
                         (void)H5CX_get_dt_conv_cb(&conv_cb);
                         const H5D_type_info_t *ti = &dset_info->type_info;
                         if (ti->is_xform_noop && ti->need_bkg == H5T_BKG_NO && conv_cb.func == NULL &&
-                            (ti->is_conv_noop ||
-                             (ti->tpath && !H5T_path_is_app(ti->tpath) &&
-                              ti->dst_type_size <= ti->src_type_size))) {
+                            (ti->is_conv_noop || (ti->tpath && !H5T_path_is_app(ti->tpath) &&
+                                                  ti->dst_type_size <= ti->src_type_size))) {
                             threaded_io_info->can_direct_scatter = true;
                         }
                     }
@@ -3900,9 +3899,9 @@ H5D__chunk_thread_read(void *_threaded_chunk_info)
     /* Proposal 2: lock-free contiguous scatter and in-place type conversion */
     if (threaded_chunk_info->direct_scatter) {
         const H5D_type_info_t *ti = &threaded_chunk_info->threaded_io_info->dset_info->type_info;
-        uint8_t               *src_p = (uint8_t *)threaded_chunk_info->chunk + threaded_chunk_info->chk_byte_off;
-        uint8_t               *dst_p =
-            (uint8_t *)threaded_chunk_info->threaded_io_info->dset_info->buf.vp + threaded_chunk_info->mem_byte_off;
+        uint8_t *src_p            = (uint8_t *)threaded_chunk_info->chunk + threaded_chunk_info->chk_byte_off;
+        uint8_t *dst_p            = (uint8_t *)threaded_chunk_info->threaded_io_info->dset_info->buf.vp +
+                         threaded_chunk_info->mem_byte_off;
         size_t nelmts = threaded_chunk_info->copy_nelmts;
 
         if (ti->is_conv_noop) {
@@ -3940,8 +3939,8 @@ H5D__chunk_thread_read(void *_threaded_chunk_info)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTLOCK, FAIL, "can't lock internal mutex");
         mutex_held = true;
 
-        /* Scatter data from chunk buffer to application buffer. Even though this is protected by a mutex it must
-         * still not interfere with the threads in H5Z_pipeline() */
+        /* Scatter data from chunk buffer to application buffer. Even though this is protected by a mutex it
+         * must still not interfere with the threads in H5Z_pipeline() */
         if (H5_UNLIKELY((threaded_chunk_info->threaded_io_info->dset_info->io_ops.single_read)(
                             &threaded_chunk_info->threaded_io_info->cpt_io_info,
                             &threaded_chunk_info->chk_dset_io_info) < 0))
