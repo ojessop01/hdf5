@@ -1627,8 +1627,7 @@ H5D__chunk_io_init_selections(H5D_io_info_t *io_info, H5D_dset_io_info_t *dinfo)
                 if (0 == (elmt_size = H5T_get_size(mem_type)))
                     HGOTO_ERROR(H5E_DATATYPE, H5E_BADSIZE, FAIL, "datatype size invalid");
                 if (H5S_select_iter_init(&(fm->mem_iter), dinfo->mem_space, elmt_size, 0) < 0)
-                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL,
-                                "unable to initialize selection iterator");
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "unable to initialize selection iterator");
                 iter_init = true; /* Selection iteration info has been initialized */
 
                 /* set opdata for H5D__piece_mem_cb */
@@ -1640,8 +1639,7 @@ H5D__chunk_io_init_selections(H5D_io_info_t *io_info, H5D_dset_io_info_t *dinfo)
                 /* Spaces aren't the same shape, iterate over the memory selection directly */
                 if (H5S_select_iterate(&bogus, dataset->shared->type, dinfo->file_space, &iter_op,
                                        &io_info_wrap) < 0)
-                    HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL,
-                                "unable to create memory chunk selections");
+                    HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to create memory chunk selections");
             }
         } /* end else */
     }     /* end else */
@@ -2446,10 +2444,10 @@ done:
 static htri_t
 H5D__create_piece_mem_map_contiguous_inner(const H5D_dset_io_info_t *dinfo)
 {
-    H5D_chunk_map_t  *fm;                 /* Convenience pointer to chunk map */
-    H5D_piece_info_t *piece_info;         /* Pointer to chunk information */
-    H5SL_node_t      *curr_node;          /* Current node in skip list */
-    htri_t            ret_value = true;   /* Return value */
+    H5D_chunk_map_t  *fm;               /* Convenience pointer to chunk map */
+    H5D_piece_info_t *piece_info;       /* Pointer to chunk information */
+    H5SL_node_t      *curr_node;        /* Current node in skip list */
+    htri_t            ret_value = true; /* Return value */
 
     FUNC_ENTER_PACKAGE
 
