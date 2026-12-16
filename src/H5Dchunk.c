@@ -383,7 +383,7 @@ static bool   H5D__chunk_cinfo_cache_found(const H5D_chunk_cached_t *last, H5D_c
 static herr_t H5D__create_piece_map_single(H5D_dset_io_info_t *di, H5D_io_info_t *io_info);
 static herr_t H5D__create_piece_file_map_all(H5D_dset_io_info_t *di, H5D_io_info_t *io_info);
 static herr_t H5D__create_piece_file_map_hyper(H5D_dset_io_info_t *di, H5D_io_info_t *io_info);
-static herr_t H5D__create_piece_mem_map_1d(const H5D_dset_io_info_t *di);
+static htri_t H5D__create_piece_mem_map_contiguous_inner(const H5D_dset_io_info_t *di);
 static herr_t H5D__create_piece_mem_map_hyper(const H5D_dset_io_info_t *di);
 static herr_t H5D__piece_file_cb(void *elem, const H5T_t *type, unsigned ndims, const hsize_t *coords,
                                  void *_opdata);
@@ -1599,43 +1599,48 @@ H5D__chunk_io_init_selections(H5D_io_info_t *io_info, H5D_dset_io_info_t *dinfo)
             if (H5D__create_piece_mem_map_hyper(dinfo) < 0)
                 HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to create memory chunk selections");
         } /* end if */
-        else if (sel_hyper_flag && fm->f_ndims == 1 && fm->m_ndims == 1 &&
-                 H5S_SELECT_IS_REGULAR(dinfo->mem_space) && H5S_SELECT_IS_SINGLE(dinfo->mem_space)) {
-            if (H5D__create_piece_mem_map_1d(dinfo) < 0)
-                HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to create file chunk selections");
-        } /* end else-if */
         else {
-            H5S_sel_iter_op_t iter_op;   /* Operator for iteration */
-            size_t            elmt_size; /* Memory datatype size */
+            htri_t fast_mapped = false;
 
-            /* Make a copy of equivalent memory space */
-            if ((tmp_mspace = H5S_copy(dinfo->mem_space, true, false)) == NULL)
-                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy memory space");
+            if (sel_hyper_flag && fm->f_ndims >= 1 && fm->m_ndims >= 1 &&
+                H5S_SELECT_IS_REGULAR(dinfo->mem_space) && H5S_SELECT_IS_SINGLE(dinfo->mem_space)) {
+                if ((fast_mapped = H5D__create_piece_mem_map_contiguous_inner(dinfo)) < 0)
+                    HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to create memory chunk selections");
+            }
 
-            /* De-select the mem space copy */
-            if (H5S_select_none(tmp_mspace) < 0)
-                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "unable to de-select memory space");
+            if (!fast_mapped) {
+                H5S_sel_iter_op_t iter_op;   /* Operator for iteration */
+                size_t            elmt_size; /* Memory datatype size */
 
-            /* Save chunk template information */
-            fm->mchunk_tmpl = tmp_mspace;
+                /* Make a copy of equivalent memory space */
+                if ((tmp_mspace = H5S_copy(dinfo->mem_space, true, false)) == NULL)
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy memory space");
 
-            /* Create selection iterator for memory selection */
-            if (0 == (elmt_size = H5T_get_size(mem_type)))
-                HGOTO_ERROR(H5E_DATATYPE, H5E_BADSIZE, FAIL, "datatype size invalid");
-            if (H5S_select_iter_init(&(fm->mem_iter), dinfo->mem_space, elmt_size, 0) < 0)
-                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "unable to initialize selection iterator");
-            iter_init = true; /* Selection iteration info has been initialized */
+                /* De-select the mem space copy */
+                if (H5S_select_none(tmp_mspace) < 0)
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "unable to de-select memory space");
 
-            /* set opdata for H5D__piece_mem_cb */
-            io_info_wrap.io_info = io_info;
-            io_info_wrap.dinfo   = dinfo;
-            iter_op.op_type      = H5S_SEL_ITER_OP_LIB;
-            iter_op.u.lib_op     = H5D__piece_mem_cb;
+                /* Save chunk template information */
+                fm->mchunk_tmpl = tmp_mspace;
 
-            /* Spaces aren't the same shape, iterate over the memory selection directly */
-            if (H5S_select_iterate(&bogus, dataset->shared->type, dinfo->file_space, &iter_op,
-                                   &io_info_wrap) < 0)
-                HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to create memory chunk selections");
+                /* Create selection iterator for memory selection */
+                if (0 == (elmt_size = H5T_get_size(mem_type)))
+                    HGOTO_ERROR(H5E_DATATYPE, H5E_BADSIZE, FAIL, "datatype size invalid");
+                if (H5S_select_iter_init(&(fm->mem_iter), dinfo->mem_space, elmt_size, 0) < 0)
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "unable to initialize selection iterator");
+                iter_init = true; /* Selection iteration info has been initialized */
+
+                /* set opdata for H5D__piece_mem_cb */
+                io_info_wrap.io_info = io_info;
+                io_info_wrap.dinfo   = dinfo;
+                iter_op.op_type      = H5S_SEL_ITER_OP_LIB;
+                iter_op.u.lib_op     = H5D__piece_mem_cb;
+
+                /* Spaces aren't the same shape, iterate over the memory selection directly */
+                if (H5S_select_iterate(&bogus, dataset->shared->type, dinfo->file_space, &iter_op,
+                                       &io_info_wrap) < 0)
+                    HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to create memory chunk selections");
+            }
         } /* end else */
     }     /* end else */
 
@@ -2436,13 +2441,13 @@ done:
  *
  *-------------------------------------------------------------------------
  */
-static herr_t
-H5D__create_piece_mem_map_1d(const H5D_dset_io_info_t *dinfo)
+static htri_t
+H5D__create_piece_mem_map_contiguous_inner(const H5D_dset_io_info_t *dinfo)
 {
-    H5D_chunk_map_t  *fm;                  /* Convenience pointer to chunk map */
-    H5D_piece_info_t *piece_info;          /* Pointer to chunk information */
-    H5SL_node_t      *curr_node;           /* Current node in skip list */
-    herr_t            ret_value = SUCCEED; /* Return value */
+    H5D_chunk_map_t  *fm;               /* Convenience pointer to chunk map */
+    H5D_piece_info_t *piece_info;       /* Pointer to chunk information */
+    H5SL_node_t      *curr_node;        /* Current node in skip list */
+    htri_t            ret_value = true; /* Return value */
 
     FUNC_ENTER_PACKAGE
 
@@ -2469,19 +2474,50 @@ H5D__create_piece_mem_map_1d(const H5D_dset_io_info_t *dinfo)
         piece_info->mspace_shared = true;
     } /* end if */
     else {
-        hsize_t mem_sel_start[H5S_MAX_RANK]; /* Offset of low bound of file selection */
-        hsize_t mem_sel_end[H5S_MAX_RANK];   /* Offset of high bound of file selection */
+        hsize_t fdims[H5S_MAX_RANK];
+        hsize_t mem_sel_start[H5S_MAX_RANK];
+        hsize_t mem_sel_end[H5S_MAX_RANK];
+        hsize_t mem_count[H5S_MAX_RANK];
+        hsize_t mem_block[H5S_MAX_RANK];
+        hsize_t mem_row_width = 1;
 
-        assert(fm->m_ndims == 1);
+        /* For rank > 1, require single chunk along inner dims 1..f_ndims-1 so
+         * chunks partition strictly along dim 0 in C row-major order. */
+        if (fm->f_ndims > 1) {
+            if (H5S_get_simple_extent_dims(dinfo->file_space, fdims, NULL) < 0)
+                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get file space dims");
+            for (unsigned k = 1; k < fm->f_ndims; k++)
+                if (fm->chunk_dim[k] < fdims[k])
+                    HGOTO_DONE(false);
+        }
 
         if (H5S_SELECT_BOUNDS(dinfo->mem_space, mem_sel_start, mem_sel_end) < 0)
-            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get file selection bound info");
+            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get memory selection bound info");
 
-        /* Iterate over each chunk in the chunk list */
+        mem_count[0] = 1;
+        for (unsigned k = 1; k < fm->m_ndims; k++) {
+            mem_count[k] = 1;
+            mem_block[k] = mem_sel_end[k] - mem_sel_start[k] + 1;
+            mem_row_width *= mem_block[k];
+        }
+
+        /* Verify every chunk's selected point count is an exact multiple of mem_row_width */
+        if (mem_row_width > 1) {
+            curr_node = H5SL_first(fm->dset_sel_pieces);
+            while (curr_node) {
+                piece_info = (H5D_piece_info_t *)H5SL_item(curr_node);
+                assert(piece_info);
+                if (H5S_GET_SELECT_NPOINTS(piece_info->fspace) % mem_row_width != 0)
+                    HGOTO_DONE(false);
+                curr_node = H5SL_next(curr_node);
+            }
+        }
+
+        /* Iterate over each chunk in the chunk list (ordered monotonically along dim 0) */
         curr_node = H5SL_first(fm->dset_sel_pieces);
         while (curr_node) {
             hsize_t chunk_points; /* Number of elements in chunk selection */
-            hsize_t tmp_count = 1;
+            hsize_t chunk_rows;
 
             /* Get pointer to chunk's information */
             piece_info = (H5D_piece_info_t *)H5SL_item(curr_node);
@@ -2492,12 +2528,14 @@ H5D__create_piece_mem_map_1d(const H5D_dset_io_info_t *dinfo)
                 HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy memory space");
 
             chunk_points = H5S_GET_SELECT_NPOINTS(piece_info->fspace);
+            chunk_rows   = chunk_points / mem_row_width;
+            mem_block[0] = chunk_rows;
 
-            if (H5S_select_hyperslab(piece_info->mspace, H5S_SELECT_SET, mem_sel_start, NULL, &tmp_count,
-                                     &chunk_points) < 0)
+            if (H5S_select_hyperslab(piece_info->mspace, H5S_SELECT_SET, mem_sel_start, NULL, mem_count,
+                                     mem_block) < 0)
                 HGOTO_ERROR(H5E_DATASET, H5E_CANTSELECT, FAIL, "can't create chunk memory selection");
 
-            mem_sel_start[0] += chunk_points;
+            mem_sel_start[0] += chunk_rows;
 
             /* Get the next chunk node in the skip list */
             curr_node = H5SL_next(curr_node);
@@ -2506,7 +2544,7 @@ H5D__create_piece_mem_map_1d(const H5D_dset_io_info_t *dinfo)
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
-} /* end H5D__create_piece_mem_map_1d() */
+} /* end H5D__create_piece_mem_map_contiguous_inner() */
 
 /*-------------------------------------------------------------------------
  * Function:    H5D__piece_file_cb
