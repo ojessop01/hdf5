@@ -6444,6 +6444,42 @@ H5T_path_bkg(const H5T_path_t *p)
     FUNC_LEAVE_NOAPI(p->cdata.need_bkg)
 } /* end H5T_path_bkg() */
 
+bool
+H5T_path_is_app(const H5T_path_t *p)
+{
+    FUNC_ENTER_NOAPI_NOINIT_NOERR
+    assert(p);
+    FUNC_LEAVE_NOAPI(p->conv.is_app)
+}
+
+herr_t
+H5T_convert_local(const H5T_path_t *tpath, const H5T_t *src_type, const H5T_t *dst_type, size_t nelmts,
+                  void *buf)
+{
+    H5T_cdata_t    cdata;
+    H5T_conv_ctx_t conv_ctx  = {0};
+    herr_t         ret_value = SUCCEED;
+
+    FUNC_ENTER_NOAPI(FAIL)
+
+    assert(tpath);
+    assert(!tpath->conv.is_app);
+    assert(tpath->cdata.need_bkg == H5T_BKG_NO);
+
+    cdata                       = tpath->cdata;
+    cdata.command               = H5T_CONV_CONV;
+    conv_ctx.u.conv.src_type_id = H5I_INVALID_HID;
+    conv_ctx.u.conv.dst_type_id = H5I_INVALID_HID;
+    conv_ctx.u.conv.dxpl_id     = H5I_INVALID_HID;
+
+    if ((tpath->conv.u.lib_func)(src_type, dst_type, &cdata, &conv_ctx, nelmts, (size_t)0, (size_t)0, buf,
+                                 NULL) < 0)
+        HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "datatype conversion failed");
+
+done:
+    FUNC_LEAVE_NOAPI(ret_value)
+}
+
 /*-------------------------------------------------------------------------
  * Function:  H5T__compiler_conv
  *
