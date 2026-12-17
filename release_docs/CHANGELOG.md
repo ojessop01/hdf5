@@ -53,6 +53,15 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Faster reads and writes of row selections of chunked datasets
+
+   Reading or writing a selection of whole rows of a chunked dataset with more than
+   one dimension, such as a union of row ranges of an (N, 3) dataset, into a single
+   block of memory built each chunk's memory selection one element at a time. When
+   chunks only divide the dataset along its first dimension, the library now builds
+   each chunk's memory selection in one step, as it already did for one-dimensional
+   datasets. Results are unchanged.
+
 ## Parallel Library
 
 ## Fortran Library
