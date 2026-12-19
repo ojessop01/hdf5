@@ -2213,6 +2213,131 @@ test_genprop_deprec_list(void)
 } /* end test_genprop_deprec_list() */
 #endif /* H5_NO_DEPRECATED_SYMBOLS */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_size_zero_buffer_underflow
+ *
+ * Purpose:     Verify that string-query APIs across H5P, H5VL, H5E, and
+ *              H5PL do not write buf[SIZE_MAX] = '\0' (1-byte underflow)
+ *              when called with a non-NULL buffer and size == 0.
+ *-------------------------------------------------------------------------
+ */
+static void
+test_size_zero_buffer_underflow(void)
+{
+    char       c[4];
+    hid_t      fapl = H5I_INVALID_HID, fid = H5I_INVALID_HID;
+    hid_t      dxpl = H5I_INVALID_HID, dapl = H5I_INVALID_HID, lapl = H5I_INVALID_HID;
+    H5E_type_t mt;
+    unsigned   npaths_before = 0;
+    bool       added_path    = false;
+    ssize_t    sret;
+    herr_t     ret;
+
+    /* 1. H5PLget */
+    ret = H5PLsize(&npaths_before);
+    CHECK(ret, FAIL, "H5PLsize");
+    if (npaths_before == 0) {
+        ret = H5PLappend("/nonexistent_audit_path");
+        CHECK(ret, FAIL, "H5PLappend");
+        added_path = true;
+    }
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5PLget(0, c + 1, 0);
+    CHECK(sret, FAIL, "H5PLget");
+    VERIFY(c[0], 'X', "H5PLget(buf, 0) canary[-1]");
+    if (added_path) {
+        ret = H5PLremove(0);
+        CHECK(ret, FAIL, "H5PLremove");
+    }
+
+    /* 2. H5Eget_class_name */
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Eget_class_name(H5E_ERR_CLS_g, c + 1, 0);
+    CHECK(sret, FAIL, "H5Eget_class_name");
+    VERIFY(c[0], 'X', "H5Eget_class_name(buf, 0) canary[-1]");
+
+    /* 3. H5Eget_msg */
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Eget_msg(H5E_ARGS, &mt, c + 1, 0);
+    CHECK(sret, FAIL, "H5Eget_msg");
+    VERIFY(c[0], 'X', "H5Eget_msg(buf, 0) canary[-1]");
+
+    /* 4. H5VLget_connector_name */
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, FAIL, "H5Pcreate");
+    ret = H5Pset_fapl_core(fapl, 4096, false);
+    CHECK(ret, FAIL, "H5Pset_fapl_core");
+    fid = H5Fcreate("sz0_reg.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    CHECK(fid, FAIL, "H5Fcreate");
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5VLget_connector_name(fid, c + 1, 0);
+    CHECK(sret, FAIL, "H5VLget_connector_name");
+    VERIFY(c[0], 'X', "H5VLget_connector_name(buf, 0) canary[-1]");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+
+    /* 5. H5Pget_driver_config_str */
+    ret = H5Pset_driver_by_name(fapl, "sec2", "cfg_str_test");
+    CHECK(ret, FAIL, "H5Pset_driver_by_name");
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Pget_driver_config_str(fapl, c + 1, 0);
+    CHECK(sret, FAIL, "H5Pget_driver_config_str");
+    VERIFY(c[0], 'X', "H5Pget_driver_config_str(buf, 0) canary[-1]");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    /* 6. H5Pget_data_transform */
+    dxpl = H5Pcreate(H5P_DATASET_XFER);
+    CHECK(dxpl, FAIL, "H5Pcreate");
+    ret = H5Pset_data_transform(dxpl, "x+1");
+    CHECK(ret, FAIL, "H5Pset_data_transform");
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Pget_data_transform(dxpl, c + 1, 0);
+    CHECK(sret, FAIL, "H5Pget_data_transform");
+    VERIFY(c[0], 'X', "H5Pget_data_transform(buf, 0) canary[-1]");
+    ret = H5Pclose(dxpl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    /* 7 & 8. H5Pget_efile_prefix & H5Pget_virtual_prefix */
+    dapl = H5Pcreate(H5P_DATASET_ACCESS);
+    CHECK(dapl, FAIL, "H5Pcreate");
+    ret = H5Pset_efile_prefix(dapl, "/data");
+    CHECK(ret, FAIL, "H5Pset_efile_prefix");
+    ret = H5Pset_virtual_prefix(dapl, "/vds");
+    CHECK(ret, FAIL, "H5Pset_virtual_prefix");
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Pget_efile_prefix(dapl, c + 1, 0);
+    CHECK(sret, FAIL, "H5Pget_efile_prefix");
+    VERIFY(c[0], 'X', "H5Pget_efile_prefix(buf, 0) canary[-1]");
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Pget_virtual_prefix(dapl, c + 1, 0);
+    CHECK(sret, FAIL, "H5Pget_virtual_prefix");
+    VERIFY(c[0], 'X', "H5Pget_virtual_prefix(buf, 0) canary[-1]");
+    ret = H5Pclose(dapl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    /* 9. H5Pget_elink_prefix */
+    lapl = H5Pcreate(H5P_LINK_ACCESS);
+    CHECK(lapl, FAIL, "H5Pcreate");
+    ret = H5Pset_elink_prefix(lapl, "/elink");
+    CHECK(ret, FAIL, "H5Pset_elink_prefix");
+    c[0] = 'X';
+    c[1] = 'Y';
+    sret = H5Pget_elink_prefix(lapl, c + 1, 0);
+    CHECK(sret, FAIL, "H5Pget_elink_prefix");
+    VERIFY(c[0], 'X', "H5Pget_elink_prefix(buf, 0) canary[-1]");
+    ret = H5Pclose(lapl);
+    CHECK(ret, FAIL, "H5Pclose");
+}
+
 /****************************************************************
 **
 **  test_genprop(): Main generic property testing routine.
@@ -2223,6 +2348,8 @@ test_genprop(void H5_ATTR_UNUSED *params)
 {
     /* Output message about test being performed */
     MESSAGE(5, ("Testing Generic Properties\n"));
+
+    test_size_zero_buffer_underflow();
 
     /* These tests use the same file... */
     test_genprop_basic_class();      /* Test basic code for creating a generic class */
