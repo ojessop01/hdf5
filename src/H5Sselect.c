@@ -1955,8 +1955,17 @@ H5S_select_intersect_block(H5S_t *space, const hsize_t *start, const hsize_t *en
     assert(start);
     assert(end);
 
-    /* If selections aren't "none", compare their bounds */
-    if (H5S_SEL_NONE != H5S_GET_SELECT_TYPE(space)) {
+    const hsize_t *eff_start = start;
+    const hsize_t *eff_end   = end;
+    hsize_t        adj_start[H5S_MAX_RANK];
+    hsize_t        adj_end[H5S_MAX_RANK];
+
+    /* Empty selection never intersects any block */
+    if (H5S_SEL_NONE == H5S_GET_SELECT_TYPE(space) || 0 == H5S_GET_SELECT_NPOINTS(space))
+        HGOTO_DONE(false);
+
+    /* Compare selection bounds against block */
+    {
         hsize_t  low[H5S_MAX_RANK];  /* Low bound of selection in dataspace */
         hsize_t  high[H5S_MAX_RANK]; /* High bound of selection in dataspace */
         unsigned u;                  /* Local index variable */
@@ -1970,10 +1979,23 @@ H5S_select_intersect_block(H5S_t *space, const hsize_t *start, const hsize_t *en
             /* If selection bounds & block don't overlap, can leave now */
             if (!H5_RANGE_OVERLAP(low[u], high[u], start[u], end[u]))
                 HGOTO_DONE(false);
-    } /* end if */
+
+        /* Translate the clipped intersection box back to raw selection coordinates
+         * when a selection offset is active. */
+        if (space->select.offset_changed) {
+            for (u = 0; u < space->extent.rank; u++) {
+                hsize_t clipped_start = MAX(start[u], low[u]);
+                hsize_t clipped_end   = MIN(end[u], high[u]);
+                adj_start[u]          = (hsize_t)((hssize_t)clipped_start - space->select.offset[u]);
+                adj_end[u]            = (hsize_t)((hssize_t)clipped_end - space->select.offset[u]);
+            }
+            eff_start = adj_start;
+            eff_end   = adj_end;
+        }
+    }
 
     /* Call selection type's intersect routine */
-    if ((ret_value = (*space->select.type->intersect_block)(space, start, end)) < 0)
+    if ((ret_value = (*space->select.type->intersect_block)(space, eff_start, eff_end)) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOMPARE, FAIL, "can't intersect block with selection");
 
 done:
