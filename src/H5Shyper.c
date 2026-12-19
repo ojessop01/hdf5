@@ -3608,13 +3608,21 @@ H5S__hyper_get_version_enc_size(H5S_t *space, hsize_t block_count, uint32_t *ver
 
     FUNC_ENTER_PACKAGE
 
-    /* Get bounding box for the selection */
+    /* Use raw (un-offset) high bounds because serialization encodes raw coordinates */
     memset(bounds_end, 0, sizeof(bounds_end));
 
-    if (space->select.sel_info.hslab->unlim_dim < 0) /* ! H5S_UNLIMITED */
-        /* Get bounding box for the selection */
-        if (H5S__hyper_bounds(space, bounds_start, bounds_end) < 0)
-            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
+    if (space->select.sel_info.hslab->unlim_dim < 0 && space->extent.rank > 0) {
+        const hsize_t *raw_high;
+
+        if (space->select.sel_info.hslab->diminfo_valid == H5S_DIMINFO_VALID_YES)
+            raw_high = space->select.sel_info.hslab->diminfo.high_bounds;
+        else {
+            assert(space->select.sel_info.hslab->span_lst);
+            raw_high = space->select.sel_info.hslab->span_lst->high_bounds;
+        }
+        H5MM_memcpy(bounds_end, raw_high, sizeof(hsize_t) * space->extent.rank);
+    }
+    (void)bounds_start;
 
     /* Determine whether the number of blocks or the high bounds in the selection exceed (2^32 - 1) */
     if (block_count > H5S_UINT32_MAX)
