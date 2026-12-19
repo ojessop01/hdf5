@@ -616,6 +616,13 @@ H5PB_remove_entry(const H5F_shared_t *f_sh, haddr_t addr)
     page_buf = f_sh->page_buf;
     assert(page_buf);
 
+    /* Remove any stale entry for this page from the newly-allocated page skip list */
+    if (page_buf->mf_slist_ptr) {
+        H5PB_entry_t *mf_entry = (H5PB_entry_t *)H5SL_remove(page_buf->mf_slist_ptr, (void *)(&addr));
+        if (mf_entry)
+            mf_entry = H5FL_FREE(H5PB_entry_t, mf_entry);
+    }
+
     /* Search for address in the skip list */
     page_entry = (H5PB_entry_t *)H5SL_search(page_buf->slist_ptr, (void *)(&addr));
 
@@ -949,6 +956,15 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                 if (H5PB__insert_entry(page_buf, page_entry) < 0)
                     HGOTO_ERROR(H5E_PAGEBUF, H5E_CANTSET, FAIL, "error inserting new page in page buffer");
 
+                /* Remove any stale entry from mf_slist_ptr so a future write miss after eviction
+                 * will not skip reading back data written to this page */
+                if (page_buf->mf_slist_ptr) {
+                    H5PB_entry_t *mf_entry =
+                        (H5PB_entry_t *)H5SL_remove(page_buf->mf_slist_ptr, (void *)(&search_addr));
+                    if (mf_entry)
+                        mf_entry = H5FL_FREE(H5PB_entry_t, mf_entry);
+                }
+
                 /* Update statistics */
                 if (H5MF_mem_type_is_raw(type))
                     page_buf->misses[1]++;
@@ -1145,6 +1161,14 @@ H5PB_write(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, const
                     page_entry               = H5FL_FREE(H5PB_entry_t, page_entry);
                 } /* end if */
             }     /* end else */
+
+            /* Clear any stale mf_slist_ptr entry for pages written directly to VFD */
+            if (page_buf->mf_slist_ptr) {
+                H5PB_entry_t *mf_entry =
+                    (H5PB_entry_t *)H5SL_remove(page_buf->mf_slist_ptr, (void *)(&search_addr));
+                if (mf_entry)
+                    mf_entry = H5FL_FREE(H5PB_entry_t, mf_entry);
+            }
         }         /* end for */
     }             /* end if */
     else {
@@ -1179,6 +1203,14 @@ H5PB_write(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, const
                 page_entry->is_dirty = true;
                 H5PB__MOVE_TO_TOP_LRU(page_buf, page_entry)
 
+                /* Clear any stale mf_slist_ptr entry now that the page has live written data */
+                if (page_buf->mf_slist_ptr) {
+                    H5PB_entry_t *mf_entry =
+                        (H5PB_entry_t *)H5SL_remove(page_buf->mf_slist_ptr, (void *)(&search_addr));
+                    if (mf_entry)
+                        mf_entry = H5FL_FREE(H5PB_entry_t, mf_entry);
+                }
+
                 /* Update statistics */
                 if (H5MF_mem_type_is_raw(type))
                     page_buf->hits[1]++;
@@ -1207,6 +1239,18 @@ H5PB_write(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, const
                         /* Write to VFD and return */
                         if (H5FD_write(file, type, addr, size, buf) < 0)
                             HGOTO_ERROR(H5E_PAGEBUF, H5E_WRITEERROR, FAIL, "driver write request failed");
+
+                        /* Clear any stale mf_slist_ptr entries for pages written via bypass */
+                        if (page_buf->mf_slist_ptr) {
+                            hsize_t j;
+                            for (j = 0; j < num_touched_pages; j++) {
+                                haddr_t       baddr = (0 == j ? first_page_addr : last_page_addr);
+                                H5PB_entry_t *mf_entry =
+                                    (H5PB_entry_t *)H5SL_remove(page_buf->mf_slist_ptr, (void *)(&baddr));
+                                if (mf_entry)
+                                    mf_entry = H5FL_FREE(H5PB_entry_t, mf_entry);
+                            }
+                        }
 
                         /* Break out of loop */
                         break;
