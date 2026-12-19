@@ -348,7 +348,7 @@ static herr_t
 test_plugin_loading_state_cache_and_insert(void)
 {
     unsigned int saved_state = 0;
-    unsigned int npaths = 0, i;
+    unsigned int npaths      = 0, i;
     char       **saved_paths = NULL;
     int          iter_count  = 0;
     int          nfail       = 0;

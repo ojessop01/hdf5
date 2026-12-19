@@ -89,7 +89,8 @@ tts_exit_after_close_worker(void *_ctx)
     }
     H5E_END_TRY
 
-    (void)H5TS_barrier_wait(&ctx->b1);
+        (void)
+    H5TS_barrier_wait(&ctx->b1);
     (void)H5TS_barrier_wait(&ctx->b2);
     return (H5TS_thread_ret_t)0;
 }

@@ -146,10 +146,12 @@ H5PL__close_plugin_cache(bool *already_closed /*out*/)
         for (u = 0; u < H5PL_num_plugins_g; u++) {
             if (H5PL_cache_g[u].type == H5PL_TYPE_VOL &&
                 H5PL_cache_g[u].key.vol.kind == H5VL_GET_CONNECTOR_BY_NAME)
-                H5PL_cache_g[u].key.vol.u.name = (const char *)H5MM_xfree_const(H5PL_cache_g[u].key.vol.u.name);
+                H5PL_cache_g[u].key.vol.u.name =
+                    (const char *)H5MM_xfree_const(H5PL_cache_g[u].key.vol.u.name);
             else if (H5PL_cache_g[u].type == H5PL_TYPE_VFD &&
                      H5PL_cache_g[u].key.vfd.kind == H5FD_GET_DRIVER_BY_NAME)
-                H5PL_cache_g[u].key.vfd.u.name = (const char *)H5MM_xfree_const(H5PL_cache_g[u].key.vfd.u.name);
+                H5PL_cache_g[u].key.vfd.u.name =
+                    (const char *)H5MM_xfree_const(H5PL_cache_g[u].key.vfd.u.name);
             H5PL__close((H5PL_cache_g[u]).handle);
         }
 
@@ -224,8 +226,8 @@ H5PL__add_plugin(H5PL_type_t type, const H5PL_key_t *key, H5PL_HANDLE handle)
             HGOTO_ERROR(H5E_PLUGIN, H5E_CANTALLOC, FAIL, "can't expand plugin cache");
 
     /* Store the plugin info (deep-copying name keys) and bump the # of plugins */
-    H5PL_cache_g[H5PL_num_plugins_g].type   = type;
-    H5PL_cache_g[H5PL_num_plugins_g].key    = *key;
+    H5PL_cache_g[H5PL_num_plugins_g].type = type;
+    H5PL_cache_g[H5PL_num_plugins_g].key  = *key;
     if (type == H5PL_TYPE_VOL && key->vol.kind == H5VL_GET_CONNECTOR_BY_NAME && key->vol.u.name) {
         if (NULL == (H5PL_cache_g[H5PL_num_plugins_g].key.vol.u.name = H5MM_strdup(key->vol.u.name)))
             HGOTO_ERROR(H5E_PLUGIN, H5E_CANTALLOC, FAIL, "can't duplicate VOL plugin name");
