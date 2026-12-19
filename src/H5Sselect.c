@@ -1382,7 +1382,7 @@ H5S_select_iterate(void *buf, const H5T_t *type, H5S_t *space, const H5S_sel_ite
     hsize_t        *off       = NULL;         /* Array to store sequence offsets */
     size_t         *len       = NULL;         /* Array to store sequence lengths */
     hssize_t        nelmts;                   /* Number of elements in selection */
-    hsize_t         space_size[H5S_MAX_RANK]; /* Dataspace size */
+    hsize_t         space_size[H5S_MAX_RANK + 1]; /* Dataspace size + element size */
     size_t          max_elem;                 /* Maximum number of elements allowed in sequences */
     size_t          elmt_size;                /* Datatype size */
     unsigned        ndims;                    /* Number of dimensions in dataspace */
@@ -1457,7 +1457,7 @@ H5S_select_iterate(void *buf, const H5T_t *type, H5S_t *space, const H5S_sel_ite
 
             /* Loop, while bytes left in sequence */
             while (curr_len > 0 && user_ret == 0) {
-                hsize_t  coords[H5S_MAX_RANK]; /* Coordinates of element in dataspace */
+                hsize_t  coords[H5S_MAX_RANK + 1]; /* Coordinates of element in dataspace + byte rem */
                 hsize_t  tmp_off;              /* Temporary offset within sequence */
                 uint8_t *loc;                  /* Current element location in buffer */
                 int      i;                    /* Local Index variable */
