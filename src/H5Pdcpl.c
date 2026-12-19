@@ -3115,7 +3115,9 @@ herr_t
 H5Pset_fill_value(hid_t plist_id, hid_t type_id, const void *value)
 {
     H5P_genplist_t *plist;               /* Property list pointer */
-    H5O_fill_t      fill;                /* Fill value to modify */
+    H5O_fill_t      old_fill;            /* Existing fill value */
+    H5O_fill_t      fill;                /* New fill value */
+    bool            fill_init = false;   /* Whether fill has been initialized */
     herr_t          ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_API(FAIL)
@@ -3125,11 +3127,15 @@ H5Pset_fill_value(hid_t plist_id, hid_t type_id, const void *value)
         HGOTO_ERROR(H5E_ID, H5E_BADID, FAIL, "can't find object for ID");
 
     /* Get the current fill value */
-    if (H5P_peek(plist, H5D_CRT_FILL_VALUE_NAME, &fill) < 0)
+    if (H5P_peek(plist, H5D_CRT_FILL_VALUE_NAME, &old_fill) < 0)
         HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't get fill value");
 
-    /* Release the dynamic fill value components */
-    H5O_fill_reset_dyn(&fill);
+    /* Build new fill value before releasing existing one */
+    fill      = old_fill;
+    fill.type = NULL;
+    fill.buf  = NULL;
+    fill.size = 0;
+    fill_init = true;
 
     if (value) {
         H5T_t      *type;  /* Datatype for fill value */
@@ -3179,7 +3185,13 @@ H5Pset_fill_value(hid_t plist_id, hid_t type_id, const void *value)
     if (H5P_poke(plist, H5D_CRT_FILL_VALUE_NAME, &fill) < 0)
         HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't set fill value");
 
+    /* Release the previous dynamic fill value components only after success */
+    H5O_fill_reset_dyn(&old_fill);
+
 done:
+    if (ret_value < 0 && fill_init)
+        H5O_fill_reset_dyn(&fill);
+
     FUNC_LEAVE_API(ret_value)
 } /* end H5Pset_fill_value() */
 
