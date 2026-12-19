@@ -3827,7 +3827,7 @@ void *
 H5VL_file_open(H5VL_connector_t **connector_ptr, const char *name, unsigned flags, hid_t fapl_id,
                hid_t dxpl_id, void **req)
 {
-    H5VL_connector_t *connector;        /* Initial VOL connector */
+    H5VL_connector_t *connector; /* Initial VOL connector */
     hid_t             plugin_fapl_id   = H5I_INVALID_HID;
     H5VL_connector_t *plugin_connector = NULL;
     void             *ret_value        = NULL; /* Return value */

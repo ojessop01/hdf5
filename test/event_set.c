@@ -771,8 +771,8 @@ reg_mock_file_create(const char H5_ATTR_UNUSED *name, unsigned H5_ATTR_UNUSED fl
 }
 
 static herr_t
-reg_mock_opt_query(void H5_ATTR_UNUSED *obj, H5VL_subclass_t H5_ATTR_UNUSED cls,
-                   int H5_ATTR_UNUSED opt_type, uint64_t *flags)
+reg_mock_opt_query(void H5_ATTR_UNUSED *obj, H5VL_subclass_t H5_ATTR_UNUSED cls, int H5_ATTR_UNUSED opt_type,
+                   uint64_t *flags)
 {
     if (flags)
         *flags = 0;
@@ -803,25 +803,25 @@ test_es_list_errinfo_and_passthru(void)
     hid_t                    conn_id = H5I_INVALID_HID, pt_id = H5I_INVALID_HID;
     hid_t                    es = H5I_INVALID_HID, fapl = H5I_INVALID_HID, fid = H5I_INVALID_HID;
     size_t                   num_in_prog = 0, num_cleared = 0;
-    bool                     op_failed   = false;
-    int                      nfail       = 0;
+    bool                     op_failed = false;
+    int                      nfail     = 0;
     H5VL_pass_through_info_t pt_info;
 
     TESTING("event set err_info on inserted requests, tail removal, and pass_through async lifetime");
 
     memset(&cls, 0, sizeof(cls));
-    cls.version              = H5VL_VERSION;
-    cls.value                = (H5VL_class_value_t)505;
-    cls.name                 = "reg_mock_async_vol";
-    cls.conn_version         = 1;
-    cls.cap_flags            = H5VL_CAP_FLAG_ASYNC;
-    cls.file_cls.create      = reg_mock_file_create;
-    cls.file_cls.close       = reg_mock_file_close;
+    cls.version                  = H5VL_VERSION;
+    cls.value                    = (H5VL_class_value_t)505;
+    cls.name                     = "reg_mock_async_vol";
+    cls.conn_version             = 1;
+    cls.cap_flags                = H5VL_CAP_FLAG_ASYNC;
+    cls.file_cls.create          = reg_mock_file_create;
+    cls.file_cls.close           = reg_mock_file_close;
     cls.introspect_cls.opt_query = reg_mock_opt_query;
-    cls.request_cls.wait     = reg_mock_req_wait;
-    cls.request_cls.cancel   = reg_mock_req_cancel;
-    cls.request_cls.specific = reg_mock_req_specific;
-    cls.request_cls.free     = reg_mock_req_free;
+    cls.request_cls.wait         = reg_mock_req_wait;
+    cls.request_cls.cancel       = reg_mock_req_cancel;
+    cls.request_cls.specific     = reg_mock_req_specific;
+    cls.request_cls.free         = reg_mock_req_free;
 
     if ((conn_id = H5VLregister_connector(&cls, H5P_DEFAULT)) < 0)
         TEST_ERROR;

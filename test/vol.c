@@ -2567,8 +2567,7 @@ error:
 } /* end test_query_optional() */
 
 static herr_t
-reg_failing_info_cmp_cb(int H5_ATTR_UNUSED *cmp, const void H5_ATTR_UNUSED *i1,
-                        const void H5_ATTR_UNUSED *i2)
+reg_failing_info_cmp_cb(int H5_ATTR_UNUSED *cmp, const void H5_ATTR_UNUSED *i1, const void H5_ATTR_UNUSED *i2)
 {
     return FAIL;
 }
