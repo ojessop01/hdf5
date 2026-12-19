@@ -47,6 +47,7 @@ typedef struct {
 typedef struct {
     H5I_iterate_func_t op;      /* Application's callback routine */
     void              *op_data; /* Application's user data */
+    herr_t             cb_ret;  /* Last return value from user callback */
 } H5I_iterate_pub_ud_t;
 
 /********************/
@@ -723,6 +724,9 @@ H5I__iterate_pub_cb(void H5_ATTR_UNUSED *obj, hid_t id, void *_udata)
         }
     H5_AFTER_USER_CB_NOERR(H5_ITER_ERROR)
 
+    /* Save last callback return value */
+    udata->cb_ret = cb_ret_val;
+
     /* Set the return value based on the callback's return value */
     if (cb_ret_val > 0)
         ret_value = H5_ITER_STOP; /* terminate iteration early */
@@ -765,12 +769,12 @@ H5Iiterate(H5I_type_t type, H5I_iterate_func_t op, void *op_data)
     /* Set up udata struct */
     int_udata.op      = op;
     int_udata.op_data = op_data;
+    int_udata.cb_ret  = 0;
 
-    /* Note that H5I_iterate returns an error code.  We ignore it
-     * here, as we can't do anything with it without revising the API.
-     */
-    if ((ret_value = H5I_iterate(type, H5I__iterate_pub_cb, &int_udata, true)) < 0)
+    if (H5I_iterate(type, H5I__iterate_pub_cb, &int_udata, true) < 0)
         HGOTO_ERROR(H5E_ID, H5E_BADITER, FAIL, "can't iterate over ids");
+
+    ret_value = int_udata.cb_ret;
 
 done:
     FUNC_LEAVE_API(ret_value)
