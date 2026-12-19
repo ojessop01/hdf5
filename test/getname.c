@@ -3747,6 +3747,142 @@ error:
     return 1;
 }
 
+static int
+test_group_move_updates_children(void)
+{
+    hid_t fapl = H5I_INVALID_HID;
+    hid_t fid  = H5I_INVALID_HID;
+    hid_t gid  = H5I_INVALID_HID;
+    hid_t sid  = H5I_INVALID_HID;
+    hid_t did  = H5I_INVALID_HID;
+    hid_t tid  = H5I_INVALID_HID;
+    char  name[64];
+
+    TESTING("group move updates open child dataset and committed datatype paths");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_fapl_core(fapl, (size_t)4096, false) < 0)
+        FAIL_STACK_ERROR;
+    if ((fid = H5Fcreate("getname_reg_move.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        FAIL_STACK_ERROR;
+
+    if ((gid = H5Gcreate2(fid, "/g", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if ((sid = H5Screate(H5S_SCALAR)) < 0)
+        FAIL_STACK_ERROR;
+    if ((did = H5Dcreate2(gid, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if ((tid = H5Tcopy(H5T_NATIVE_INT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Tcommit2(gid, "dtype", tid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+
+    if (H5Lmove(fid, "/g", fid, "/g2", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+
+    memset(name, 0, sizeof(name));
+    if (H5Iget_name(did, name, sizeof(name)) < 0)
+        FAIL_STACK_ERROR;
+    if (strcmp(name, "/g2/dset") != 0)
+        FAIL_PUTS_ERROR("open child dataset name not updated after parent group move");
+
+    memset(name, 0, sizeof(name));
+    if (H5Iget_name(tid, name, sizeof(name)) < 0)
+        FAIL_STACK_ERROR;
+    if (strcmp(name, "/g2/dtype") != 0)
+        FAIL_PUTS_ERROR("open child committed datatype name not updated after parent group move");
+
+    if (H5Tclose(tid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Dclose(did) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Sclose(sid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Gclose(gid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(fid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(tid);
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Gclose(gid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_get_name_by_addr_size1(void)
+{
+    const char *long_grp = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    hid_t       fapl     = H5I_INVALID_HID;
+    hid_t       fid      = H5I_INVALID_HID;
+    hid_t       gid      = H5I_INVALID_HID;
+    hid_t       tok_id   = H5I_INVALID_HID;
+    H5O_info2_t oinfo;
+    char        buf1[1];
+    ssize_t     n;
+
+    TESTING("H5Iget_name with size == 1 on token-opened object");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_fapl_core(fapl, (size_t)4096, false) < 0)
+        FAIL_STACK_ERROR;
+    if ((fid = H5Fcreate("getname_reg_size1.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        FAIL_STACK_ERROR;
+
+    if ((gid = H5Gcreate2(fid, long_grp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Gclose(gid) < 0)
+        FAIL_STACK_ERROR;
+    gid = H5I_INVALID_HID;
+
+    if (H5Oget_info_by_name3(fid, long_grp, &oinfo, H5O_INFO_BASIC, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+    if ((tok_id = H5Oopen_by_token(fid, oinfo.token)) < 0)
+        FAIL_STACK_ERROR;
+
+    buf1[0] = 'X';
+    if ((n = H5Iget_name(tok_id, buf1, sizeof(buf1))) < 0)
+        FAIL_STACK_ERROR;
+    if (n != (ssize_t)strlen(long_grp) || buf1[0] != '\0')
+        FAIL_PUTS_ERROR("H5Iget_name(size=1) returned wrong length or did not NUL-terminate");
+
+    if (H5Oclose(tok_id) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(fid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Oclose(tok_id);
+        H5Gclose(gid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 int
 main(void)
 {
@@ -3758,6 +3894,8 @@ main(void)
 
     /* Reset the library and get the file access property list */
     h5_test_init();
+    nerrors += test_group_move_updates_children();
+    nerrors += test_get_name_by_addr_size1();
     fapl = h5_fileaccess();
     h5_fixname(FILENAME[0], fapl, filename0, sizeof filename0);
 
