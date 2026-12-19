@@ -981,9 +981,10 @@ done:
 herr_t
 H5Pset_data_transform(hid_t plist_id, const char *expression)
 {
-    H5P_genplist_t   *plist;                     /* Property list pointer */
-    H5Z_data_xform_t *data_xform_prop = NULL;    /* New data xform property */
-    herr_t            ret_value       = SUCCEED; /* return value */
+    H5P_genplist_t   *plist;                         /* Property list pointer */
+    H5Z_data_xform_t *old_data_xform_prop = NULL;    /* Existing data xform property */
+    H5Z_data_xform_t *data_xform_prop     = NULL;    /* New data xform property */
+    herr_t            ret_value           = SUCCEED; /* return value */
 
     FUNC_ENTER_API(FAIL)
 
@@ -995,21 +996,21 @@ H5Pset_data_transform(hid_t plist_id, const char *expression)
     if (NULL == (plist = H5P_object_verify(plist_id, H5P_DATASET_XFER, false)))
         HGOTO_ERROR(H5E_ID, H5E_BADID, FAIL, "can't find object for ID");
 
-    /* See if a data transform is already set, and free it if it is */
-    if (H5P_peek(plist, H5D_XFER_XFORM_NAME, &data_xform_prop) < 0)
+    /* Retrieve existing data transform without destroying it before validating the new one */
+    if (H5P_peek(plist, H5D_XFER_XFORM_NAME, &old_data_xform_prop) < 0)
         HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "error getting data transform expression");
 
-    /* Destroy previous data transform property */
-    if (H5Z_xform_destroy(data_xform_prop) < 0)
-        HGOTO_ERROR(H5E_PLIST, H5E_CLOSEERROR, FAIL, "unable to release data transform expression");
-
-    /* Create data transform info from expression */
+    /* Create new data transform info from expression */
     if (NULL == (data_xform_prop = H5Z_xform_create(expression)))
         HGOTO_ERROR(H5E_PLIST, H5E_NOSPACE, FAIL, "unable to create data transform info");
 
-    /* Update property list (takes ownership of transform) */
+    /* Update property list (takes ownership of new transform) */
     if (H5P_poke(plist, H5D_XFER_XFORM_NAME, &data_xform_prop) < 0)
         HGOTO_ERROR(H5E_PLIST, H5E_CANTSET, FAIL, "Error setting data transform expression");
+
+    /* Destroy previous data transform property only after replacement succeeds */
+    if (H5Z_xform_destroy(old_data_xform_prop) < 0)
+        HGOTO_ERROR(H5E_PLIST, H5E_CLOSEERROR, FAIL, "unable to release data transform expression");
 
 done:
     if (ret_value < 0)
