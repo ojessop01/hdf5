@@ -277,11 +277,12 @@ H5O__copy_expand_ref_region1(H5O_loc_t *src_oloc, const void *buf_src, H5O_loc_t
                 /* Write to heap */
                 if (H5R__encode_heap(dst_oloc->file, dst_buf, &dst_buf_size, data, data_size) < 0) {
                     H5MM_free(data);
-                    HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL, "unable to encode dataset region information");
+                    HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL,
+                                "unable to encode dataset region information");
                 }
             }
             else {
-                size_t         tail_size = data_size - src_addr_size;
+                size_t         tail_size     = data_size - src_addr_size;
                 size_t         dst_data_size = dst_addr_size + tail_size;
                 unsigned char *dst_data;
 
@@ -296,7 +297,8 @@ H5O__copy_expand_ref_region1(H5O_loc_t *src_oloc, const void *buf_src, H5O_loc_t
                 if (H5R__encode_heap(dst_oloc->file, dst_buf, &dst_buf_size, dst_data, dst_data_size) < 0) {
                     H5MM_free(dst_data);
                     H5MM_free(data);
-                    HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL, "unable to encode dataset region information");
+                    HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL,
+                                "unable to encode dataset region information");
                 }
                 H5MM_free(dst_data);
             }
