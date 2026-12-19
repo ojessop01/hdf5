@@ -16190,6 +16190,318 @@ test_select_hyper_serialize_scalar(void)
     PASSED();
 } /* test_select_hyper_serialize_scalar() */
 
+static herr_t
+test_select_iter_32d_cb(void H5_ATTR_UNUSED *elem, hid_t H5_ATTR_UNUSED type_id,
+                        unsigned H5_ATTR_UNUSED ndim, const hsize_t H5_ATTR_UNUSED *point,
+                        void H5_ATTR_UNUSED *op_data)
+{
+    return 0;
+}
+
+/****************************************************************
+**
+**  test_select_point_and_select_fixes():
+**      Regression tests for point selection validation/PREPEND/
+**      SORTED/encode/projection, select_intersect_block with
+**      offset, project_intersection on points, 32D H5Diterate,
+**      and H5Ssel_iter_reset error safety.
+**
+****************************************************************/
+static void
+test_select_point_and_select_fixes(void)
+{
+    herr_t ret;
+
+    /* 1. H5S_SELECT_PREPEND must invalidate cached last_idx_pnt */
+    {
+        hsize_t dims[1]     = {50};
+        hsize_t init_pts[2] = {10, 20};
+        hsize_t prep_pt[1]  = {5};
+        hsize_t out[1]      = {999};
+        hid_t   sid;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)2, init_pts);
+        CHECK(ret, FAIL, "H5Sselect_elements SET");
+        ret = H5Sget_select_elem_pointlist(sid, (hsize_t)0, (hsize_t)1, out);
+        CHECK(ret, FAIL, "H5Sget_select_elem_pointlist 0");
+        ret = H5Sselect_elements(sid, H5S_SELECT_PREPEND, (size_t)1, prep_pt);
+        CHECK(ret, FAIL, "H5Sselect_elements PREPEND");
+        ret = H5Sget_select_elem_pointlist(sid, (hsize_t)1, (hsize_t)1, out);
+        CHECK(ret, FAIL, "H5Sget_select_elem_pointlist 1");
+        VERIFY(out[0], (hsize_t)10, "PREPEND point cache invalidation");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 2. H5S_SEL_ITER_GET_SEQ_LIST_SORTED must not emit overlapping/backwards sequences */
+    {
+        hsize_t dims[1] = {50};
+        hsize_t pts[3]  = {5, 6, 5};
+        hsize_t off[4]  = {0, 0, 0, 0};
+        size_t  len[4]  = {0, 0, 0, 0};
+        size_t  nseq = 0, nelem = 0;
+        hid_t   sid, it;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)3, pts);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        it = H5Ssel_iter_create(sid, sizeof(int), H5S_SEL_ITER_GET_SEQ_LIST_SORTED);
+        CHECK(it, FAIL, "H5Ssel_iter_create");
+        ret = H5Ssel_iter_get_seq_list(it, (size_t)4, (size_t)3, &nseq, &nelem, off, len);
+        CHECK(ret, FAIL, "H5Ssel_iter_get_seq_list");
+        VERIFY(nseq, (size_t)1, "SORTED duplicate point sequence count");
+        VERIFY(nelem, (size_t)2, "SORTED duplicate point element count");
+        ret = H5Ssel_iter_close(it);
+        CHECK(ret, FAIL, "H5Ssel_iter_close");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 3. H5Sencode2 must size point coordinates from raw (un-offset) high bounds */
+    {
+        hsize_t        dims[1]   = {100000};
+        hsize_t        pts[1]    = {70000};
+        hssize_t       off[1]    = {-69990};
+        hsize_t        out_pt[1] = {0};
+        size_t         nalloc    = 0;
+        unsigned char *buf       = NULL;
+        hid_t          fapl, sid, dec;
+
+        fapl = H5Pcreate(H5P_FILE_ACCESS);
+        CHECK(fapl, FAIL, "H5Pcreate");
+        ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+        CHECK(ret, FAIL, "H5Pset_libver_bounds");
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, pts);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        ret = H5Soffset_simple(sid, off);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        ret = H5Sencode2(sid, NULL, &nalloc, fapl);
+        CHECK(ret, FAIL, "H5Sencode2 size");
+        buf = (unsigned char *)malloc(nalloc);
+        CHECK_PTR(buf, "malloc");
+        ret = H5Sencode2(sid, buf, &nalloc, fapl);
+        CHECK(ret, FAIL, "H5Sencode2");
+        dec = H5Sdecode(buf);
+        CHECK(dec, FAIL, "H5Sdecode");
+        ret = H5Sget_select_elem_pointlist(dec, (hsize_t)0, (hsize_t)1, out_pt);
+        CHECK(ret, FAIL, "H5Sget_select_elem_pointlist");
+        VERIFY(out_pt[0], (hsize_t)70000, "point encode preserves >16-bit raw coord with negative offset");
+        free(buf);
+        ret = H5Sclose(dec);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Pclose(fapl);
+        CHECK(ret, FAIL, "H5Pclose");
+    }
+
+    /* 4. H5S__point_project_{scalar,simple} must apply select.offset in collapsed dims */
+    {
+        hsize_t  fdim[1]   = {4};
+        hsize_t  mdims[2]  = {4, 4};
+        hsize_t  pts[4][2] = {{0, 0}, {0, 1}, {0, 2}, {0, 3}};
+        hssize_t off[2]    = {2, 0};
+        int      wdata[4]  = {100, 101, 102, 103};
+        int      mem[4][4];
+        hid_t    fapl, fid, fsp, did, msp;
+
+        memset(mem, 0, sizeof(mem));
+        fapl = H5Pcreate(H5P_FILE_ACCESS);
+        CHECK(fapl, FAIL, "H5Pcreate");
+        ret = H5Pset_fapl_core(fapl, (size_t)4096, false);
+        CHECK(ret, FAIL, "H5Pset_fapl_core");
+        fid = H5Fcreate("tselect_pt_proj_off.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+        CHECK(fid, FAIL, "H5Fcreate");
+        fsp = H5Screate_simple(1, fdim, NULL);
+        CHECK(fsp, FAIL, "H5Screate_simple");
+        did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, fsp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(did, FAIL, "H5Dcreate2");
+        ret = H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata);
+        CHECK(ret, FAIL, "H5Dwrite");
+        msp = H5Screate_simple(2, mdims, NULL);
+        CHECK(msp, FAIL, "H5Screate_simple 2D");
+        ret = H5Sselect_elements(msp, H5S_SELECT_SET, (size_t)4, (const hsize_t *)pts);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        ret = H5Soffset_simple(msp, off);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        ret = H5Dread(did, H5T_NATIVE_INT, msp, H5S_ALL, H5P_DEFAULT, mem);
+        CHECK(ret, FAIL, "H5Dread rank-projected points with offset");
+        VERIFY(mem[0][0], 0, "rank-projected point read must not overwrite row 0");
+        VERIFY(mem[2][0], 100, "rank-projected point read row 2 elem 0");
+        VERIFY(mem[2][3], 103, "rank-projected point read row 2 elem 3");
+        ret = H5Sclose(msp);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        ret = H5Sclose(fsp);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Fclose(fid);
+        CHECK(ret, FAIL, "H5Fclose");
+        ret = H5Pclose(fapl);
+        CHECK(ret, FAIL, "H5Pclose");
+    }
+
+    /* 5. H5Sselect_intersect_block must honor select.offset on points and hyperslabs */
+    {
+        hsize_t  dims[1]   = {30};
+        hsize_t  pt[1]     = {2};
+        hssize_t poff[1]   = {5};
+        hsize_t  b7[1]     = {7};
+        hsize_t  b2[1]     = {2};
+        hsize_t  hstart[1] = {0}, hstride[1] = {4}, hcount[1] = {2}, hblock[1] = {2};
+        hssize_t hoff[1]   = {10};
+        hsize_t  hb1[1]    = {14}, hb2[1] = {15};
+        htri_t   hit;
+        hid_t    sid;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, pt);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        ret = H5Soffset_simple(sid, poff);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        hit = H5Sselect_intersect_block(sid, b7, b7);
+        VERIFY(hit, true, "point+offset intersect hit");
+        hit = H5Sselect_intersect_block(sid, b2, b2);
+        VERIFY(hit, false, "point+offset intersect miss");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, hstart, hstride, hcount, hblock);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Soffset_simple(sid, hoff);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        hit = H5Sselect_intersect_block(sid, hb1, hb2);
+        VERIFY(hit, true, "hyperslab+offset intersect hit");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 6. H5Sselect_valid must reject point coord == extent.size[0] */
+    {
+        hsize_t dims[1] = {10};
+        hsize_t pts[2]  = {0, 10};
+        htri_t  valid;
+        hid_t   sid;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)2, pts);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        valid = H5Sselect_valid(sid);
+        VERIFY(valid, false, "H5Sselect_valid rejects coord == extent.size");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 7. H5Sselect_project_intersection on sorted & duplicate 2D points */
+    {
+        hsize_t  dims[2] = {4, 6}, s[2] = {0, 0}, c[2] = {2, 4};
+        hsize_t  pts1[4] = {0, 5, 1, 2};
+        hsize_t  pts2[4] = {1, 2, 1, 2};
+        hssize_t n;
+        hid_t    src, dst, sis, proj;
+
+        src = H5Screate_simple(2, dims, NULL);
+        CHECK(src, FAIL, "H5Screate_simple");
+        dst = H5Screate_simple(2, dims, NULL);
+        CHECK(dst, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(src, H5S_SELECT_SET, s, NULL, c, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Sselect_hyperslab(dst, H5S_SELECT_SET, s, NULL, c, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+        sis = H5Screate_simple(2, dims, NULL);
+        CHECK(sis, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sis, H5S_SELECT_SET, (size_t)2, pts1);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        proj = H5Sselect_project_intersection(src, dst, sis);
+        CHECK(proj, FAIL, "H5Sselect_project_intersection sorted pts");
+        n = H5Sget_select_npoints(proj);
+        VERIFY(n, 1, "projected intersection point count for {(0,5),(1,2)}");
+        ret = H5Sclose(proj);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sis);
+        CHECK(ret, FAIL, "H5Sclose");
+
+        sis = H5Screate_simple(2, dims, NULL);
+        CHECK(sis, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(sis, H5S_SELECT_SET, (size_t)2, pts2);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        proj = H5Sselect_project_intersection(src, dst, sis);
+        CHECK(proj, FAIL, "H5Sselect_project_intersection duplicate pts");
+        n = H5Sget_select_npoints(proj);
+        VERIFY(n, 1, "projected intersection point count for duplicate {(1,2),(1,2)}");
+        ret = H5Sclose(proj);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sis);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(dst);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(src);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 8. H5Diterate on 32D (H5S_MAX_RANK) dataspace must not overflow stack arrays */
+    {
+        hsize_t dims[H5S_MAX_RANK];
+        int     val = 42;
+        hid_t   sid;
+
+        for (unsigned d = 0; d < H5S_MAX_RANK; d++)
+            dims[d] = 1;
+        sid = H5Screate_simple(H5S_MAX_RANK, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple 32D");
+        ret = H5Diterate(&val, H5T_NATIVE_INT, sid, test_select_iter_32d_cb, NULL);
+        CHECK(ret, FAIL, "H5Diterate 32D");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 9. H5Ssel_iter_reset failing on unlimited hyperslab must not double-free on close */
+    {
+        hsize_t dims[1] = {10};
+        hsize_t pts[2]  = {1, 3};
+        hsize_t umax[1] = {H5S_UNLIMITED};
+        hsize_t us[1]   = {0};
+        hsize_t uc[1]   = {H5S_UNLIMITED};
+        hid_t   s1, s2, iter;
+
+        s1 = H5Screate_simple(1, dims, NULL);
+        CHECK(s1, FAIL, "H5Screate_simple");
+        ret = H5Sselect_elements(s1, H5S_SELECT_SET, (size_t)2, pts);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        iter = H5Ssel_iter_create(s1, sizeof(int), 0);
+        CHECK(iter, FAIL, "H5Ssel_iter_create");
+
+        s2 = H5Screate_simple(1, dims, umax);
+        CHECK(s2, FAIL, "H5Screate_simple unlimited");
+        ret = H5Sselect_hyperslab(s2, H5S_SELECT_SET, us, NULL, uc, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab unlimited");
+
+        H5E_BEGIN_TRY
+        {
+            ret = H5Ssel_iter_reset(iter, s2);
+        }
+        H5E_END_TRY
+        VERIFY(ret, FAIL, "H5Ssel_iter_reset rejects unlimited hyperslab");
+
+        ret = H5Ssel_iter_close(iter);
+        CHECK(ret, FAIL, "H5Ssel_iter_close after failed reset");
+        ret = H5Sclose(s2);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(s1);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+} /* test_select_point_and_select_fixes() */
+
 /****************************************************************
 **
 **  test_select(): Main H5S selection testing routine.
@@ -16401,6 +16713,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test serialization of a hyperslab selection on a scalar extent */
     test_select_hyper_serialize_scalar();
+
+    /* Regression tests for point selections, offsets, 32D iterate, project_intersection, and sel_iter_reset */
+    test_select_point_and_select_fixes();
 
 } /* test_select() */
 
