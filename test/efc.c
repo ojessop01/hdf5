@@ -2623,6 +2623,78 @@ error:
     return 1;
 } /* test_graph_cycle */
 
+static unsigned
+test_efc_rdonly_intent(void)
+{
+    const char *cfile = "efc_reg_child.h5";
+    const char *pfile = "efc_reg_parent.h5";
+    hid_t       fc = H5I_INVALID_HID, fp = H5I_INVALID_HID, sid = H5I_INVALID_HID;
+    hid_t       dc = H5I_INVALID_HID, fapl = H5I_INVALID_HID;
+    hid_t       d1 = H5I_INVALID_HID, dapl_ro = H5I_INVALID_HID, d_ro = H5I_INVALID_HID;
+    int         init = 10, bad_val = 999;
+    herr_t      st_w;
+
+    TESTING("external file cache respects H5F_ACC_RDONLY access intent");
+
+    HDremove(cfile);
+    HDremove(pfile);
+    if ((fc = H5Fcreate(cfile, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+        (sid = H5Screate(H5S_SCALAR)) < 0 ||
+        (dc = H5Dcreate2(fc, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+        H5Dwrite(dc, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &init) < 0 || H5Dclose(dc) < 0 ||
+        H5Sclose(sid) < 0 || H5Fclose(fc) < 0)
+        TEST_ERROR;
+    dc = sid = fc = H5I_INVALID_HID;
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_elink_file_cache_size(fapl, 16) < 0 ||
+        (fp = H5Fcreate(pfile, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        H5Lcreate_external(cfile, "/", fp, "ext", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    /* Warm EFC with RDWR traversal */
+    if ((d1 = H5Dopen2(fp, "ext/d", H5P_DEFAULT)) < 0 || H5Dclose(d1) < 0)
+        TEST_ERROR;
+    d1 = H5I_INVALID_HID;
+
+    /* Open via explicitly RDONLY external link DAPL and verify writes fail */
+    if ((dapl_ro = H5Pcreate(H5P_DATASET_ACCESS)) < 0 ||
+        H5Pset_elink_acc_flags(dapl_ro, H5F_ACC_RDONLY) < 0 ||
+        (d_ro = H5Dopen2(fp, "ext/d", dapl_ro)) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        st_w = H5Dwrite(d_ro, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &bad_val);
+    }
+    H5E_END_TRY
+    if (st_w >= 0)
+        FAIL_PUTS_ERROR("H5Dwrite succeeded through H5F_ACC_RDONLY external link");
+
+    if (H5Dclose(d_ro) < 0 || H5Pclose(dapl_ro) < 0 || H5Fclose(fp) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    HDremove(cfile);
+    HDremove(pfile);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(d_ro);
+        H5Pclose(dapl_ro);
+        H5Dclose(d1);
+        H5Dclose(dc);
+        H5Sclose(sid);
+        H5Fclose(fp);
+        H5Fclose(fc);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    HDremove(cfile);
+    HDremove(pfile);
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -2644,6 +2716,7 @@ main(void)
 
     /* Test Setup */
     puts("Testing the external file cache");
+    nerrors += test_efc_rdonly_intent();
 
     /* Create property lists */
     fcpl_id = H5Pcreate(H5P_FILE_CREATE);

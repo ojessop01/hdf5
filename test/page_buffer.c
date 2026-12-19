@@ -2245,6 +2245,89 @@ error:
  *
  *-------------------------------------------------------------------------
  */
+static unsigned
+test_format_convert_disables_page_buffer(void)
+{
+    const char *fname = "pb_reg_fmt_conv.h5";
+    hid_t       fcpl = H5I_INVALID_HID, fapl = H5I_INVALID_HID;
+    hid_t       fid = H5I_INVALID_HID, sid = H5I_INVALID_HID;
+    herr_t      ret;
+    int         i, j;
+
+    TESTING("H5Fformat_convert rejects RDONLY files and tears down page buffering");
+
+    HDremove(fname);
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 ||
+        H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, true, 1) < 0 ||
+        H5Pset_file_space_page_size(fcpl, 4096) < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_page_buffer_size(fapl, 16384, 0, 0) < 0)
+        TEST_ERROR;
+
+    /* Verify RDONLY rejection first */
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, fcpl, fapl)) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    fid = H5I_INVALID_HID;
+    if ((fid = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        ret = H5Fformat_convert(fid);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        FAIL_PUTS_ERROR("H5Fformat_convert unexpectedly succeeded on RDONLY file");
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+    fid = H5I_INVALID_HID;
+
+    /* Verify format_convert on paged+page-buffered file disables page buffering cleanly */
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+        TEST_ERROR;
+    if (H5Fformat_convert(fid) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate(H5S_SCALAR)) < 0)
+        TEST_ERROR;
+    for (i = 0; i < 60; i++) {
+        char  gnm[32];
+        hid_t gid;
+        snprintf(gnm, sizeof(gnm), "grp_%03d", i);
+        if ((gid = H5Gcreate2(fid, gnm, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        for (j = 0; j < 3; j++) {
+            char  anm[32];
+            hid_t aid;
+            snprintf(anm, sizeof(anm), "attr_%03d_%d", i, j);
+            if ((aid = H5Acreate2(gid, anm, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+                H5Awrite(aid, H5T_NATIVE_INT, &i) < 0 || H5Aclose(aid) < 0) {
+                H5Gclose(gid);
+                TEST_ERROR;
+            }
+        }
+        if (H5Gclose(gid) < 0)
+            TEST_ERROR;
+    }
+    if (H5Fflush(fid, H5F_SCOPE_LOCAL) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 ||
+        H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+    HDremove(fname);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return 1;
+}
+
 int
 main(void)
 {
@@ -2269,6 +2352,8 @@ main(void)
         puts("Skip page buffering test because paged aggregation is disabled for multi/split drivers");
         exit(EXIT_SUCCESS);
     }
+
+    nerrors += test_format_convert_disables_page_buffer();
 
     if ((fapl = h5_fileaccess()) < 0) {
         nerrors++;

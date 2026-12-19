@@ -7755,6 +7755,75 @@ evict_on_close_test(bool H5_ATTR_PARALLEL_UNUSED single_file_vfd)
  *
  *-------------------------------------------------------------------------
  */
+static unsigned
+test_cache_image_4byte_addr(bool single_file_vfd)
+{
+    const char               *fname = "cache_image_reg_4b.h5";
+    hid_t                     fcpl = H5I_INVALID_HID, fapl = H5I_INVALID_HID;
+    hid_t                     fid = H5I_INVALID_HID, gcpl = H5I_INVALID_HID;
+    hid_t                     gid = H5I_INVALID_HID, sid = H5I_INVALID_HID;
+    H5AC_cache_image_config_t icfg = {H5AC__CURR_CACHE_IMAGE_CONFIG_VERSION, true, false,
+                                      H5AC__CACHE_IMAGE__ENTRY_AGEOUT__NONE};
+    int                       i;
+
+    TESTING("loading MDC cache image with 4-byte file addresses");
+
+    if (!single_file_vfd) {
+        SKIPPED();
+        return 0;
+    }
+
+    HDremove(fname);
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 || H5Pset_sizes(fcpl, 4, 8) < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 ||
+        H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0 ||
+        H5Pset_mdc_image_config(fapl, &icfg) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+        TEST_ERROR;
+    if ((gcpl = H5Pcreate(H5P_GROUP_CREATE)) < 0 || H5Pset_attr_phase_change(gcpl, 0, 0) < 0)
+        TEST_ERROR;
+    if ((gid = H5Gcreate2(fid, "g", H5P_DEFAULT, gcpl, H5P_DEFAULT)) < 0 ||
+        (sid = H5Screate(H5S_SCALAR)) < 0)
+        TEST_ERROR;
+    for (i = 0; i < 40; i++) {
+        char  nm[32];
+        hid_t aid;
+        snprintf(nm, sizeof(nm), "attr_%03d", i);
+        if ((aid = H5Acreate2(gid, nm, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+            H5Awrite(aid, H5T_NATIVE_INT, &i) < 0 || H5Aclose(aid) < 0)
+            TEST_ERROR;
+    }
+    if (H5Sclose(sid) < 0 || H5Gclose(gid) < 0 || H5Pclose(gcpl) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    sid = gid = gcpl = fid = H5I_INVALID_HID;
+
+    if ((fid = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT)) < 0 ||
+        (gid = H5Gopen2(fid, "g", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Gclose(gid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+    HDremove(fname);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(sid);
+        H5Gclose(gid);
+        H5Pclose(gcpl);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return 1;
+}
+
 int
 main(void)
 {
@@ -7778,6 +7847,7 @@ main(void)
     /* Check for VFD which stores data in multiple files */
     single_file_vfd = !h5_driver_uses_multiple_files(driver_name, H5_EXCLUDE_NON_MULTIPART_DRIVERS);
 
+    nerrs += test_cache_image_4byte_addr(single_file_vfd);
     nerrs += check_cache_image_ctl_flow_1(single_file_vfd);
     nerrs += check_cache_image_ctl_flow_2(single_file_vfd);
     nerrs += check_cache_image_ctl_flow_3(single_file_vfd);

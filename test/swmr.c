@@ -7788,6 +7788,71 @@ error:
 
 } /* test_multiple_same() */
 
+static int
+test_failed_swmr_preserves_lock(void)
+{
+#ifdef H5_HAVE_FLOCK
+    const char *fname = "swmr_reg_unlock.h5";
+    hid_t       fid   = H5I_INVALID_HID;
+    int         fd1 = -1, fd2 = -1;
+    int         lk_before, lk_after;
+    herr_t      ret;
+
+    TESTING("failed H5Fstart_swmr_write preserves OS file lock");
+
+    HDremove(fname);
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    if ((fd1 = HDopen(fname, O_RDWR)) < 0)
+        TEST_ERROR;
+    lk_before = HDflock(fd1, LOCK_EX | LOCK_NB);
+    HDclose(fd1);
+    fd1 = -1;
+    if (lk_before == 0)
+        FAIL_PUTS_ERROR("file was not locked immediately after H5Fcreate");
+
+    /* v0 superblock cannot enter SWMR write mode; failure must not drop the OS lock */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Fstart_swmr_write(fid);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        FAIL_PUTS_ERROR("H5Fstart_swmr_write unexpectedly succeeded on v0 superblock");
+
+    if ((fd2 = HDopen(fname, O_RDWR)) < 0)
+        TEST_ERROR;
+    lk_after = HDflock(fd2, LOCK_EX | LOCK_NB);
+    HDclose(fd2);
+    fd2 = -1;
+    if (lk_after == 0)
+        FAIL_PUTS_ERROR("failed H5Fstart_swmr_write dropped OS exclusive file lock");
+
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+    HDremove(fname);
+
+    PASSED();
+    return 0;
+
+error:
+    if (fd1 >= 0)
+        HDclose(fd1);
+    if (fd2 >= 0)
+        HDclose(fd2);
+    H5E_BEGIN_TRY
+    {
+        H5Fclose(fid);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 /****************************************************************
 **
 **  Tests for new public routines introduced from the SWMR project.
@@ -7834,6 +7899,9 @@ main(void)
 
     /* Get file access property list */
     fapl = h5_fileaccess();
+
+    if (use_file_locking && file_locking_enabled)
+        nerrors += test_failed_swmr_preserves_lock();
 
 #ifdef OUT
     nerrors += test_bug_refresh(fapl);

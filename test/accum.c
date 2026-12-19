@@ -77,6 +77,94 @@ void accum_printf(const H5F_t *f);
  *
  *-------------------------------------------------------------------------
  */
+static unsigned
+test_accum_adjust_underflow(void)
+{
+    const char    *fname = "accum_reg_underflow.h5";
+    hid_t          fapl = H5I_INVALID_HID, fid = H5I_INVALID_HID, gcpl = H5I_INVALID_HID;
+    hid_t          g0 = H5I_INVALID_HID, g1 = H5I_INVALID_HID, sid = H5I_INVALID_HID;
+    hsize_t        ad[1] = {50000};
+    unsigned char *buf   = NULL;
+    int            i;
+
+    TESTING("metadata accumulator handles tail trim past overlap without size_t underflow");
+
+    HDremove(fname);
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 ||
+        H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0 ||
+        H5Pset_meta_block_size(fapl, 0) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((gcpl = H5Pcreate(H5P_GROUP_CREATE)) < 0 || H5Pset_attr_phase_change(gcpl, 64, 32) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, ad, NULL)) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = (unsigned char *)calloc(50000, 1)))
+        TEST_ERROR;
+
+    if ((g0 = H5Gcreate_anon(fid, gcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    for (i = 0; i < 8; i++) {
+        char  nm[32];
+        hid_t aid;
+        snprintf(nm, sizeof(nm), "a%02d", i);
+        if ((aid = H5Acreate2(g0, nm, H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+            H5Awrite(aid, H5T_NATIVE_UCHAR, buf) < 0 || H5Aclose(aid) < 0)
+            TEST_ERROR;
+    }
+
+    if ((g1 = H5Gcreate_anon(fid, gcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    for (i = 0; i < 9; i++) {
+        char  nm[32];
+        hid_t aid;
+        snprintf(nm, sizeof(nm), "b%02d", i);
+        if ((aid = H5Acreate2(g1, nm, H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+            H5Awrite(aid, H5T_NATIVE_UCHAR, buf) < 0 || H5Aclose(aid) < 0)
+            TEST_ERROR;
+    }
+
+    if (H5Fflush(fid, H5F_SCOPE_LOCAL) < 0)
+        TEST_ERROR;
+
+    for (i = 9; i < 18; i++) {
+        char  nm[32];
+        hid_t aid;
+        snprintf(nm, sizeof(nm), "b%02d", i);
+        if ((aid = H5Acreate2(g1, nm, H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+            H5Awrite(aid, H5T_NATIVE_UCHAR, buf) < 0 || H5Aclose(aid) < 0)
+            TEST_ERROR;
+    }
+
+    if (H5Fflush(fid, H5F_SCOPE_LOCAL) < 0)
+        TEST_ERROR;
+
+    free(buf);
+    if (H5Sclose(sid) < 0 || H5Gclose(g1) < 0 || H5Gclose(g0) < 0 || H5Pclose(gcpl) < 0 ||
+        H5Fclose(fid) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    HDremove(fname);
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(sid);
+        H5Gclose(g1);
+        H5Gclose(g0);
+        H5Pclose(gcpl);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return 1;
+}
+
 int
 main(void)
 {
@@ -93,6 +181,7 @@ main(void)
 
     /* File access property list */
     h5_test_init();
+    nerrors += test_accum_adjust_underflow();
     if ((fapl = h5_fileaccess()) < 0)
         FAIL_STACK_ERROR;
     h5_fixname(FILENAME[0], fapl, filename, sizeof filename);
