@@ -10548,9 +10548,16 @@ H5S_combine_hyperslab(const H5S_t *old_space, H5S_seloper_t op, const hsize_t st
                                                                    count, block)))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL,
                                     "can't create hyperslab information");
-                    if (NULL != old_space->select.sel_info.hslab->span_lst)
-                        (*new_space)->select.sel_info.hslab->span_lst = H5S__hyper_copy_span(
-                            old_space->select.sel_info.hslab->span_lst, old_space->extent.rank);
+                    if (NULL != old_space->select.sel_info.hslab->span_lst) {
+                        if (NULL == ((*new_space)->select.sel_info.hslab->span_lst = H5S__hyper_copy_span(
+                                         old_space->select.sel_info.hslab->span_lst, old_space->extent.rank)))
+                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy span tree");
+                    }
+                    else {
+                        if (H5S__hyper_generate_spans(*new_space) < 0)
+                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL,
+                                        "can't generate hyperslab span tree");
+                    }
                     if (H5S__hyper_add_disjoint_spans(*new_space, new_spans) < 0)
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL, "can't append hyperslabs");
 
@@ -10578,10 +10585,8 @@ H5S_combine_hyperslab(const H5S_t *old_space, H5S_seloper_t op, const hsize_t st
                                          old_space->select.sel_info.hslab->span_lst, old_space->extent.rank)))
                             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy dataspace");
                     } /* end if */
-                    else {
-                        if (H5S_select_none((*new_space)) < 0)
-                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
-                    } /* end else */
+                    /* When old_space is regular (span_lst == NULL), *new_space already holds
+                     * its copied regular diminfo, which is the exact result of A NOT B. */
                     break;
 
                 case H5S_SELECT_NOTA:
