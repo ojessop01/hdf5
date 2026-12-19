@@ -554,6 +554,14 @@ H5PL_iterate(H5PL_iterate_type_t iter_type, H5PL_iterate_t iter_op, void *op_dat
 
     FUNC_ENTER_NOAPI(H5_ITER_ERROR)
 
+    /* Respect H5PLset_loading_state() / HDF5_PLUGIN_PRELOAD control mask */
+    if (!H5PL_allow_plugins_g || 0 == H5PL_plugin_control_mask_g)
+        HGOTO_DONE(H5_ITER_CONT);
+    if ((iter_type == H5PL_ITER_TYPE_FILTER && !(H5PL_plugin_control_mask_g & H5PL_FILTER_PLUGIN)) ||
+        (iter_type == H5PL_ITER_TYPE_VOL && !(H5PL_plugin_control_mask_g & H5PL_VOL_PLUGIN)) ||
+        (iter_type == H5PL_ITER_TYPE_VFD && !(H5PL_plugin_control_mask_g & H5PL_VFD_PLUGIN)))
+        HGOTO_DONE(H5_ITER_CONT);
+
     ret_value = H5PL__path_table_iterate(iter_type, iter_op, op_data);
 
 done:

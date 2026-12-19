@@ -71,6 +71,69 @@ tts_is_threadsafe(void H5_ATTR_UNUSED *params)
         TestErrPrintf("Thread-safety value incorrect - test failed\n");
 }
 
+#ifdef H5_HAVE_THREADS
+typedef struct {
+    H5TS_barrier_t b1;
+    H5TS_barrier_t b2;
+} tts_exit_after_close_ctx_t;
+
+static H5TS_THREAD_RETURN_TYPE
+tts_exit_after_close_worker(void *_ctx)
+{
+    tts_exit_after_close_ctx_t *ctx = (tts_exit_after_close_ctx_t *)_ctx;
+
+    /* Record an HDF5 error on this thread's TLS error stack */
+    H5E_BEGIN_TRY
+    {
+        (void)H5Fopen("/nonexistent_ts2_reg_xyz.h5", H5F_ACC_RDONLY, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+
+        (void)
+    H5TS_barrier_wait(&ctx->b1);
+    (void)H5TS_barrier_wait(&ctx->b2);
+    return (H5TS_thread_ret_t)0;
+}
+
+/* Regression test (TS-2): worker thread exiting after H5close() must not self-deadlock
+ * in H5TS__tinfo_destroy() while cleaning up its thread-local error stack. */
+void
+tts_exit_after_close(void H5_ATTR_UNUSED *params)
+{
+    tts_exit_after_close_ctx_t ctx;
+    H5TS_thread_t              thr;
+    herr_t                     ret;
+
+    ret = H5TS_barrier_init(&ctx.b1, 2);
+    CHECK_I(ret, "H5TS_barrier_init b1");
+    ret = H5TS_barrier_init(&ctx.b2, 2);
+    CHECK_I(ret, "H5TS_barrier_init b2");
+
+    ret = H5TS_thread_create(&thr, tts_exit_after_close_worker, &ctx);
+    CHECK_I(ret, "H5TS_thread_create");
+
+    ret = H5TS_barrier_wait(&ctx.b1);
+    CHECK_I(ret, "H5TS_barrier_wait b1");
+
+    ret = H5close();
+    CHECK_I(ret, "H5close");
+
+    ret = H5TS_barrier_wait(&ctx.b2);
+    CHECK_I(ret, "H5TS_barrier_wait b2");
+
+    ret = H5TS_thread_join(thr, NULL);
+    CHECK_I(ret, "H5TS_thread_join");
+
+    ret = H5open();
+    CHECK_I(ret, "H5open");
+
+    ret = H5TS_barrier_destroy(&ctx.b1);
+    CHECK_I(ret, "H5TS_barrier_destroy b1");
+    ret = H5TS_barrier_destroy(&ctx.b2);
+    CHECK_I(ret, "H5TS_barrier_destroy b2");
+}
+#endif /* H5_HAVE_THREADS */
+
 /* Routine to generate attribute names for numeric values */
 char *
 gen_name(int value)
@@ -143,6 +206,8 @@ main(int argc, char *argv[])
             "recursive R/W lock smoke check 4 -- mixed mob");
 #endif /* !H5_HAVE_WIN_THREADS */
     AddTest("semaphore", tts_semaphore, NULL, NULL, NULL, 0, "lightweight system semaphores");
+    AddTest("exit_after_close", tts_exit_after_close, NULL, NULL, NULL, 0,
+            "worker thread exit after H5close without self-deadlock");
 
 #ifdef H5_HAVE_THREADSAFE_API
     AddTest("thread_id", tts_thread_id, NULL, NULL, NULL, 0, "thread IDs");

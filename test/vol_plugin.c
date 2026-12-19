@@ -20,6 +20,7 @@
  */
 
 #include "h5test.h"
+#include "H5PLprivate.h"
 
 #include "null_vol_connector.h"
 
@@ -325,6 +326,136 @@ error:
 
 } /* end test_getters() */
 
+static herr_t
+pl3_count_cb(H5PL_type_t H5_ATTR_UNUSED plugin_type, const void H5_ATTR_UNUSED *plugin_info, void *op_data)
+{
+    int *count = (int *)op_data;
+    (*count)++;
+    return H5_ITER_CONT;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_plugin_loading_state_cache_and_insert
+ *
+ * Purpose:     Regression tests for:
+ *              - PL-3: H5PL_iterate respects H5PLset_loading_state(0)
+ *              - PL-1: H5PL__add_plugin duplicates VOL name strings so
+ *                      freeing caller buffer does not cause heap UAF
+ *              - PL-2: H5PLinsert rejects non-zero idx when table is empty
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_plugin_loading_state_cache_and_insert(void)
+{
+    unsigned int saved_state = 0;
+    unsigned int npaths      = 0, i;
+    char       **saved_paths = NULL;
+    int          iter_count  = 0;
+    int          nfail       = 0;
+    char        *heap_name   = NULL;
+    hid_t        vid         = H5I_INVALID_HID;
+    herr_t       ret;
+
+    TESTING("H5PL loading state in H5PL_iterate, plugin cache name ownership, and H5PLinsert bounds");
+
+    /* 1. PL-3: H5PL_iterate must not load plugins when H5PLset_loading_state(0) is set */
+    if (H5PLget_loading_state(&saved_state) < 0)
+        TEST_ERROR;
+    if (H5PLset_loading_state(0) < 0)
+        TEST_ERROR;
+    if (H5PL_iterate(H5PL_ITER_TYPE_VOL, pl3_count_cb, &iter_count) < 0)
+        TEST_ERROR;
+    if (H5PLset_loading_state(saved_state) < 0)
+        TEST_ERROR;
+    if (iter_count != 0) {
+        H5_FAILED();
+        puts("    H5PL_iterate loaded plugins despite H5PLset_loading_state(0)");
+        nfail++;
+    }
+
+    /* 2. PL-1: Freeing caller's name string after H5VLregister_connector_by_name must not UAF cache */
+    if (NULL == (heap_name = strdup(NULL_VOL_CONNECTOR_NAME)))
+        TEST_ERROR;
+    if ((vid = H5VLregister_connector_by_name(heap_name, H5P_DEFAULT)) < 0) {
+        free(heap_name);
+        TEST_ERROR;
+    }
+    free(heap_name);
+    heap_name = NULL;
+
+    H5E_BEGIN_TRY
+    {
+        (void)H5VLregister_connector_by_name("nonexistent_other_vol_reg", H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    if (H5VLunregister_connector(vid) < 0)
+        TEST_ERROR;
+    vid = H5I_INVALID_HID;
+
+    /* 3. PL-2: H5PLinsert with non-zero idx when path table is empty must fail cleanly */
+    if (H5PLsize(&npaths) < 0)
+        TEST_ERROR;
+    if (npaths > 0) {
+        if (NULL == (saved_paths = (char **)calloc(npaths, sizeof(char *))))
+            TEST_ERROR;
+        for (i = 0; i < npaths; i++) {
+            ssize_t len = H5PLget(i, NULL, 0);
+            if (len < 0)
+                TEST_ERROR;
+            if (NULL == (saved_paths[i] = (char *)malloc((size_t)len + 1)))
+                TEST_ERROR;
+            if (H5PLget(i, saved_paths[i], (size_t)len + 1) < 0)
+                TEST_ERROR;
+        }
+        for (i = 0; i < npaths; i++)
+            if (H5PLremove(0) < 0)
+                TEST_ERROR;
+    }
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5PLinsert("/nonexistent_audit_dir", 100);
+    }
+    H5E_END_TRY
+    if (ret >= 0) {
+        H5_FAILED();
+        puts("    H5PLinsert succeeded with idx=100 on empty search path table");
+        nfail++;
+    }
+
+    /* Restore search path table */
+    for (i = 0; i < npaths; i++) {
+        if (H5PLappend(saved_paths[i]) < 0)
+            TEST_ERROR;
+        free(saved_paths[i]);
+        saved_paths[i] = NULL;
+    }
+    free(saved_paths);
+    saved_paths = NULL;
+
+    if (nfail > 0)
+        return FAIL;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    free(heap_name);
+    if (saved_paths) {
+        for (i = 0; i < npaths; i++)
+            free(saved_paths[i]);
+        free(saved_paths);
+    }
+    H5E_BEGIN_TRY
+    {
+        if (vid >= 0)
+            H5VLunregister_connector(vid);
+        H5PLset_loading_state(saved_state);
+    }
+    H5E_END_TRY
+    return FAIL;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -343,6 +474,7 @@ main(void)
 
     puts("Testing VOL connector plugin functionality.");
 
+    nerrors += test_plugin_loading_state_cache_and_insert() < 0 ? 1 : 0;
     nerrors += test_registration_by_name() < 0 ? 1 : 0;
     nerrors += test_registration_by_value() < 0 ? 1 : 0;
     nerrors += test_multiple_registration() < 0 ? 1 : 0;
