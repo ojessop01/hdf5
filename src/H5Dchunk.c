@@ -537,6 +537,12 @@ H5D__chunk_direct_write(H5D_t *dset, uint32_t filters, hsize_t *offset, size_t d
         if (H5D__chunk_file_alloc(&idx_info, &old_chunk, &udata.chunk_block, &need_insert, scaled) < 0)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "unable to allocate chunk");
 
+        /* If the filter mask changed on a same-size overwrite, the index still needs updating */
+        if (udata.filter_mask != filters) {
+            need_insert       = true;
+            udata.filter_mask = filters;
+        }
+
         /* Cache the new chunk information */
         H5D__chunk_cinfo_cache_update(&dset->shared->cache.chunk.last, &udata);
     } /* end else */

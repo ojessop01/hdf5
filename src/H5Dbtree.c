@@ -538,7 +538,7 @@ H5D__btree_insert(H5F_t H5_ATTR_NDEBUG_UNUSED *f, haddr_t H5_ATTR_NDEBUG_UNUSED 
          * Already exists.  If the new size is not the same as the old size
          * then we should reallocate storage.
          */
-        if (lt_key->nbytes != udata->chunk_block.length) {
+        if (lt_key->nbytes != udata->chunk_block.length || lt_key->filter_mask != udata->filter_mask) {
             /* Set node's address (already re-allocated by main chunk routines) */
             assert(H5_addr_defined(udata->chunk_block.offset));
             *new_node_p = udata->chunk_block.offset;
