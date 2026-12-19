@@ -154,28 +154,33 @@ static herr_t
 H5O__copy_expand_ref_object1(H5O_loc_t *src_oloc, const void *buf_src, H5O_loc_t *dst_oloc,
                              H5G_loc_t *dst_root_loc, void *buf_dst, size_t ref_count, H5O_copy_t *cpy_info)
 {
-    const hobj_ref_t   *src_ref                     = (const hobj_ref_t *)buf_src;
-    hobj_ref_t         *dst_ref                     = (hobj_ref_t *)buf_dst;
-    const unsigned char zeros[H5R_OBJ_REF_BUF_SIZE] = {0};
-    size_t              buf_size                    = H5R_OBJ_REF_BUF_SIZE;
-    size_t              i; /* Local index variable */
-    size_t              token_size = H5F_SIZEOF_ADDR(src_oloc->file);
-    herr_t              ret_value  = SUCCEED;
+    const unsigned char *src_ref                     = (const unsigned char *)buf_src;
+    unsigned char       *dst_ref                     = (unsigned char *)buf_dst;
+    const unsigned char  zeros[H5R_OBJ_REF_BUF_SIZE] = {0};
+    size_t               src_size                    = H5F_SIZEOF_ADDR(src_oloc->file);
+    size_t               dst_size                    = H5F_SIZEOF_ADDR(dst_oloc->file);
+    size_t               i; /* Local index variable */
+    herr_t               ret_value = SUCCEED;
 
     FUNC_ENTER_PACKAGE
 
+    assert(src_size <= H5R_OBJ_REF_BUF_SIZE);
+    assert(dst_size <= H5R_OBJ_REF_BUF_SIZE);
+
     /* Making equivalent references in the destination file */
     for (i = 0; i < ref_count; i++) {
-        const unsigned char *src_buf   = (const unsigned char *)&src_ref[i];
-        unsigned char       *dst_buf   = (unsigned char *)&dst_ref[i];
-        H5O_token_t          tmp_token = {0};
+        const unsigned char *src_buf      = src_ref + (i * src_size);
+        unsigned char       *dst_buf      = dst_ref + (i * dst_size);
+        size_t               src_buf_size = src_size;
+        size_t               dst_buf_size = dst_size;
+        H5O_token_t          tmp_token    = {0};
 
         /* If data is not initialized, copy zeros and skip */
-        if (0 == memcmp(src_buf, zeros, buf_size))
-            memset(dst_buf, 0, buf_size);
+        if (0 == memcmp(src_buf, zeros, src_size))
+            memset(dst_buf, 0, dst_size);
         else {
             /* Set up for the object copy for the reference */
-            if (H5R__decode_token_obj_compat(src_buf, &buf_size, &tmp_token, token_size) < 0)
+            if (H5R__decode_token_obj_compat(src_buf, &src_buf_size, &tmp_token, src_size) < 0)
                 HGOTO_ERROR(H5E_OHDR, H5E_CANTDECODE, FAIL, "unable to decode src object address");
             if (H5VL_native_token_to_addr(src_oloc->file, H5I_FILE, tmp_token, &src_oloc->addr) < 0)
                 HGOTO_ERROR(H5E_OHDR, H5E_CANTUNSERIALIZE, FAIL,
@@ -192,8 +197,8 @@ H5O__copy_expand_ref_object1(H5O_loc_t *src_oloc, const void *buf_src, H5O_loc_t
             /* Set the object reference info for the destination file */
             if (H5VL_native_addr_to_token(dst_oloc->file, H5I_FILE, dst_oloc->addr, &tmp_token) < 0)
                 HGOTO_ERROR(H5E_OHDR, H5E_CANTSERIALIZE, FAIL, "can't serialize address into object token");
-            if (H5R__encode_token_obj_compat((const H5O_token_t *)&tmp_token, token_size, dst_buf,
-                                             &buf_size) < 0)
+            if (H5R__encode_token_obj_compat((const H5O_token_t *)&tmp_token, dst_size, dst_buf,
+                                             &dst_buf_size) < 0)
                 HGOTO_ERROR(H5E_OHDR, H5E_CANTDECODE, FAIL, "unable to encode dst object address");
         } /* end else */
     }     /* end for */
@@ -215,30 +220,38 @@ static herr_t
 H5O__copy_expand_ref_region1(H5O_loc_t *src_oloc, const void *buf_src, H5O_loc_t *dst_oloc,
                              H5G_loc_t *dst_root_loc, void *buf_dst, size_t ref_count, H5O_copy_t *cpy_info)
 {
-    const hdset_reg_ref_t *src_ref                          = (const hdset_reg_ref_t *)buf_src;
-    hdset_reg_ref_t       *dst_ref                          = (hdset_reg_ref_t *)buf_dst;
-    const unsigned char    zeros[H5R_DSET_REG_REF_BUF_SIZE] = {0};
-    size_t                 buf_size                         = H5R_DSET_REG_REF_BUF_SIZE;
-    size_t                 i; /* Local index variable */
-    herr_t                 ret_value = SUCCEED;
+    const unsigned char *src_ref                          = (const unsigned char *)buf_src;
+    unsigned char       *dst_ref                          = (unsigned char *)buf_dst;
+    const unsigned char  zeros[H5R_DSET_REG_REF_BUF_SIZE] = {0};
+    size_t               src_size                         = H5HG_HEAP_ID_SIZE(src_oloc->file);
+    size_t               dst_size                         = H5HG_HEAP_ID_SIZE(dst_oloc->file);
+    size_t               src_addr_size                    = H5F_SIZEOF_ADDR(src_oloc->file);
+    size_t               dst_addr_size                    = H5F_SIZEOF_ADDR(dst_oloc->file);
+    size_t               i; /* Local index variable */
+    herr_t               ret_value = SUCCEED;
 
     FUNC_ENTER_PACKAGE
 
+    assert(src_size <= H5R_DSET_REG_REF_BUF_SIZE);
+    assert(dst_size <= H5R_DSET_REG_REF_BUF_SIZE);
+
     /* Making equivalent references in the destination file */
     for (i = 0; i < ref_count; i++) {
-        const unsigned char *src_buf = (const unsigned char *)&src_ref[i];
-        unsigned char       *dst_buf = (unsigned char *)&dst_ref[i];
-        unsigned char       *data    = NULL;
+        const unsigned char *src_buf      = src_ref + (i * src_size);
+        unsigned char       *dst_buf      = dst_ref + (i * dst_size);
+        size_t               src_buf_size = src_size;
+        size_t               dst_buf_size = dst_size;
+        unsigned char       *data         = NULL;
         size_t               data_size;
         const uint8_t       *p;
         uint8_t             *q;
 
         /* If data is not initialized, copy zeros and skip */
-        if (0 == memcmp(src_buf, zeros, buf_size))
-            memset(dst_buf, 0, buf_size);
+        if (0 == memcmp(src_buf, zeros, src_size))
+            memset(dst_buf, 0, dst_size);
         else {
             /* Read from heap */
-            if (H5R__decode_heap(src_oloc->file, src_buf, &buf_size, &data, &data_size) < 0)
+            if (H5R__decode_heap(src_oloc->file, src_buf, &src_buf_size, &data, &data_size) < 0)
                 HGOTO_ERROR(H5E_OHDR, H5E_CANTDECODE, FAIL, "unable to decode dataset region information");
 
             /* Get object address */
@@ -256,14 +269,38 @@ H5O__copy_expand_ref_region1(H5O_loc_t *src_oloc, const void *buf_src, H5O_loc_t
                 HGOTO_ERROR(H5E_OHDR, H5E_CANTCOPY, FAIL, "unable to copy object");
             } /* end if */
 
-            /* Serialize object addr */
-            q = (uint8_t *)data;
-            H5F_addr_encode(dst_oloc->file, &q, dst_oloc->addr);
+            /* Serialize object addr (rebuilding payload if src/dst address sizes differ) */
+            if (src_addr_size == dst_addr_size) {
+                q = (uint8_t *)data;
+                H5F_addr_encode(dst_oloc->file, &q, dst_oloc->addr);
 
-            /* Write to heap */
-            if (H5R__encode_heap(dst_oloc->file, dst_buf, &buf_size, data, (size_t)data_size) < 0) {
-                H5MM_free(data);
-                HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL, "unable to encode dataset region information");
+                /* Write to heap */
+                if (H5R__encode_heap(dst_oloc->file, dst_buf, &dst_buf_size, data, data_size) < 0) {
+                    H5MM_free(data);
+                    HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL,
+                                "unable to encode dataset region information");
+                }
+            }
+            else {
+                size_t         tail_size     = data_size - src_addr_size;
+                size_t         dst_data_size = dst_addr_size + tail_size;
+                unsigned char *dst_data;
+
+                if (NULL == (dst_data = (unsigned char *)H5MM_malloc(dst_data_size))) {
+                    H5MM_free(data);
+                    HGOTO_ERROR(H5E_OHDR, H5E_CANTALLOC, FAIL, "can't allocate region ref buffer");
+                }
+                q = (uint8_t *)dst_data;
+                H5F_addr_encode(dst_oloc->file, &q, dst_oloc->addr);
+                if (tail_size > 0)
+                    H5MM_memcpy(q, data + src_addr_size, tail_size);
+                if (H5R__encode_heap(dst_oloc->file, dst_buf, &dst_buf_size, dst_data, dst_data_size) < 0) {
+                    H5MM_free(dst_data);
+                    H5MM_free(data);
+                    HGOTO_ERROR(H5E_OHDR, H5E_CANTENCODE, FAIL,
+                                "unable to encode dataset region information");
+                }
+                H5MM_free(dst_data);
             }
 
             /* Free the buffer allocated in H5R__decode_heap() */
