@@ -76,9 +76,10 @@ static herr_t H5S__mpio_reg_hyper_type(H5S_t *space, size_t elmt_size, MPI_Datat
 static herr_t H5S__mpio_span_hyper_type(const H5S_t *space, size_t elmt_size, MPI_Datatype *new_type,
                                         int *count, bool *is_derived_type);
 static herr_t H5S__release_datatype(H5S_mpio_mpitype_list_t *type_list);
-static herr_t H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t elmt_size,
-                                   const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
-                                   H5S_mpio_mpitype_list_t *type_list, unsigned op_info_i, uint64_t op_gen);
+static herr_t H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down,
+                                   const hssize_t *sel_off, size_t elmt_size, const MPI_Datatype *elmt_type,
+                                   MPI_Datatype *span_type, H5S_mpio_mpitype_list_t *type_list,
+                                   unsigned op_info_i, uint64_t op_gen);
 
 /*****************************/
 /* Library Private Variables */
@@ -930,8 +931,8 @@ H5S__mpio_span_hyper_type(const H5S_t *space, size_t elmt_size, MPI_Datatype *ne
     /* Always use op_info[0] since we own this op_info, so there can be no
      * simultaneous operations */
     type_list.head = type_list.tail = NULL;
-    if (H5S__obtain_datatype(space->select.sel_info.hslab->span_lst, down, elmt_size, &elmt_type, &span_type,
-                             &type_list, 0, op_gen) < 0)
+    if (H5S__obtain_datatype(space->select.sel_info.hslab->span_lst, down, space->select.offset, elmt_size,
+                             &elmt_type, &span_type, &type_list, 0, op_gen) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "couldn't obtain MPI derived data type");
     if (MPI_SUCCESS != (mpi_code = MPI_Type_dup(span_type, new_type)))
         HMPI_GOTO_ERROR(FAIL, "MPI_Type_dup failed", mpi_code)
@@ -1011,8 +1012,8 @@ done:
  *-------------------------------------------------------------------------
  */
 static herr_t
-H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t elmt_size,
-                     const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
+H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, const hssize_t *sel_off,
+                     size_t elmt_size, const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
                      H5S_mpio_mpitype_list_t *type_list, unsigned op_info_i, uint64_t op_gen)
 {
     H5S_hyper_span_t *span;                  /* Hyperslab span to iterate with */
@@ -1022,6 +1023,7 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
     MPI_Datatype     *inner_type        = NULL;
     bool              inner_types_freed = false; /* Whether the inner_type MPI datatypes have been freed */
     int              *blocklen          = NULL;
+    hsize_t          *hblocklen         = NULL;
     MPI_Aint         *disp              = NULL;
     size_t            u;                   /* Local index variable */
     int               mpi_code;            /* MPI return status code */
@@ -1042,13 +1044,14 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
         alloc_count = H5S_MPIO_INITIAL_ALLOC_COUNT;
         if (NULL == (disp = (MPI_Aint *)H5MM_malloc(alloc_count * sizeof(MPI_Aint))))
             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL, "can't allocate array of displacements");
-        if (NULL == (blocklen = (int *)H5MM_malloc(alloc_count * sizeof(int))))
-            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL, "can't allocate array of block lengths");
 
         /* If this is the fastest changing dimension, it is the base case for derived datatype. */
         span = spans->head;
         if (NULL == span->down) {
             bool large_block = false; /* Whether the block length is larger than 32 bit integer */
+
+            if (NULL == (hblocklen = (hsize_t *)H5MM_malloc(alloc_count * sizeof(hsize_t))))
+                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL, "can't allocate array of block lengths");
 
             outercount = 0;
             while (span) {
@@ -1056,8 +1059,8 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
 
                 /* Check if we need to increase the size of the buffers */
                 if (outercount >= alloc_count) {
-                    MPI_Aint *tmp_disp;     /* Temporary pointer to new displacement buffer */
-                    int      *tmp_blocklen; /* Temporary pointer to new block length buffer */
+                    MPI_Aint *tmp_disp;      /* Temporary pointer to new displacement buffer */
+                    hsize_t  *tmp_hblocklen; /* Temporary pointer to new block length buffer */
 
                     /* Double the allocation count */
                     alloc_count *= 2;
@@ -1067,21 +1070,21 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL,
                                     "can't allocate array of displacements");
                     disp = tmp_disp;
-                    if (NULL == (tmp_blocklen = (int *)H5MM_realloc(blocklen, alloc_count * sizeof(int))))
+                    if (NULL ==
+                        (tmp_hblocklen = (hsize_t *)H5MM_realloc(hblocklen, alloc_count * sizeof(hsize_t))))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL,
                                     "can't allocate array of block lengths");
-                    blocklen = tmp_blocklen;
+                    hblocklen = tmp_hblocklen;
                 } /* end if */
 
                 /* Compute the number of elements to attempt in this span */
                 nelmts = (span->high - span->low) + 1;
 
-                /* Store displacement & block length */
-                disp[outercount] = (MPI_Aint)elmt_size * (MPI_Aint)span->low;
-                H5_CHECK_OVERFLOW(nelmts, hsize_t, int);
-                blocklen[outercount] = (int)nelmts;
+                /* Store displacement & block length (including selection offset) */
+                disp[outercount]      = (MPI_Aint)elmt_size * (MPI_Aint)((hssize_t)span->low + *sel_off);
+                hblocklen[outercount] = nelmts;
 
-                if (bigio_count < (hsize_t)blocklen[outercount])
+                if (bigio_count < nelmts)
                     large_block = true; /* at least one block type is large, so set this flag to true */
 
                 span = span->next;
@@ -1090,6 +1093,12 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
 
             /* Everything fits into integers, so cast them and use hindexed */
             if (bigio_count >= outercount && large_block == false) {
+                if (NULL == (blocklen = (int *)H5MM_malloc(outercount * sizeof(int))))
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL, "can't allocate array of block lengths");
+                for (u = 0; u < outercount; u++) {
+                    H5_CHECK_OVERFLOW(hblocklen[u], hsize_t, int);
+                    blocklen[u] = (int)hblocklen[u];
+                }
                 if (MPI_SUCCESS !=
                     (mpi_code = MPI_Type_create_hindexed((int)outercount, blocklen, disp, *elmt_type,
                                                          &spans->op_info[op_info_i].u.down_type)))
@@ -1100,21 +1109,36 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                     MPI_Datatype temp_type = MPI_DATATYPE_NULL;
 
                     /* create the block type from elmt_type while checking the 32 bit int limit */
-                    if ((hsize_t)(blocklen[u]) > bigio_count) {
-                        if (H5_mpio_create_large_type((hsize_t)blocklen[u], 0, *elmt_type, &temp_type) < 0)
+                    if (hblocklen[u] > bigio_count) {
+                        if (H5_mpio_create_large_type(hblocklen[u], 0, *elmt_type, &temp_type) < 0)
                             HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL,
                                         "couldn't create a large element datatype in span_hyper selection");
                     } /* end if */
                     else if (MPI_SUCCESS !=
-                             (mpi_code = MPI_Type_contiguous((int)blocklen[u], *elmt_type, &temp_type)))
+                             (mpi_code = MPI_Type_contiguous((int)hblocklen[u], *elmt_type, &temp_type)))
                         HMPI_GOTO_ERROR(FAIL, "MPI_Type_contiguous failed", mpi_code)
 
                     /* Combine the current datatype that is created with this current block type */
-                    if (0 == u) /* first iteration, there is no combined datatype yet */
-                        spans->op_info[op_info_i].u.down_type = temp_type;
+                    if (0 == u) { /* first iteration: apply disp[0] if non-zero */
+                        if (0 != disp[0]) {
+                            int bl1 = 1;
+
+                            if (MPI_SUCCESS !=
+                                (mpi_code = MPI_Type_create_struct(
+                                     1, &bl1, &disp[0], &temp_type,
+                                     &spans->op_info[op_info_i].u.down_type))) {
+                                (void)MPI_Type_free(&temp_type);
+                                HMPI_GOTO_ERROR(FAIL, "MPI_Type_create_struct failed", mpi_code)
+                            }
+                            if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&temp_type)))
+                                HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                        }
+                        else
+                            spans->op_info[op_info_i].u.down_type = temp_type;
+                    }
                     else {
                         int          bl[2] = {1, 1};
-                        MPI_Aint     ds[2] = {disp[u - 1], disp[u]};
+                        MPI_Aint     ds[2] = {0, disp[u]};
                         MPI_Datatype dt[2] = {spans->op_info[op_info_i].u.down_type, temp_type};
 
                         if (MPI_SUCCESS != (mpi_code = MPI_Type_create_struct(
@@ -1122,11 +1146,16 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                                                 bl,                                       /* blocklength */
                                                 ds,                                       /* stride in bytes*/
                                                 dt,                                       /* old type */
-                                                &spans->op_info[op_info_i].u.down_type))) /* new type */
+                                                &spans->op_info[op_info_i].u.down_type))) /* new type */ {
+                            (void)MPI_Type_free(&dt[0]);
+                            (void)MPI_Type_free(&dt[1]);
                             HMPI_GOTO_ERROR(FAIL, "MPI_Type_create_struct failed", mpi_code)
+                        }
 
-                        /* Release previous temporary datatype */
-                        if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&temp_type)))
+                        /* Release previous combined & temporary datatypes */
+                        if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&dt[0])))
+                            HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                        if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&dt[1])))
                             HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
                     } /* end else */
                 }     /* end for */
@@ -1135,6 +1164,8 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
         else {
             MPI_Aint stride; /* Distance between inner MPI datatypes */
 
+            if (NULL == (blocklen = (int *)H5MM_malloc(alloc_count * sizeof(int))))
+                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL, "can't allocate array of block lengths");
             if (NULL == (inner_type = (MPI_Datatype *)H5MM_malloc(alloc_count * sizeof(MPI_Datatype))))
                 HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL,
                             "can't allocate array of inner MPI datatypes");
@@ -1176,12 +1207,12 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                 /* Displacement should be in byte and should have dimension information */
                 /* First using MPI Type vector to build derived data type for this span only */
                 /* Need to calculate the disp in byte for this dimension. */
-                disp[outercount]     = (MPI_Aint)span->low * stride;
+                disp[outercount]     = (MPI_Aint)((hssize_t)span->low + *sel_off) * stride;
                 blocklen[outercount] = 1;
 
                 /* Generate MPI datatype for next dimension down */
-                if (H5S__obtain_datatype(span->down, down + 1, elmt_size, elmt_type, &down_type, type_list,
-                                         op_info_i, op_gen) < 0)
+                if (H5S__obtain_datatype(span->down, down + 1, sel_off + 1, elmt_size, elmt_type, &down_type,
+                                         type_list, op_info_i, op_gen) < 0)
                     HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "couldn't obtain MPI derived data type");
 
                 /* Compute the number of elements to attempt in this span */
@@ -1242,6 +1273,8 @@ done:
                     HMPI_DONE_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
         H5MM_free(inner_type);
     } /* end if */
+    if (hblocklen != NULL)
+        H5MM_free(hblocklen);
     if (blocklen != NULL)
         H5MM_free(blocklen);
     if (disp != NULL)
