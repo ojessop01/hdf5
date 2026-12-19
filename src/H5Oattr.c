@@ -368,6 +368,9 @@ H5O__attr_encode(H5F_t *f, uint8_t *p, const void *mesg)
      * multiple of eight bytes (in the first version).
      */
     name_len = strlen(attr->shared->name) + 1;
+    if (name_len > UINT16_MAX)
+        HGOTO_ERROR(H5E_ATTR, H5E_OVERFLOW, FAIL,
+                    "attribute name length exceeds 16-bit on-disk message limit");
     UINT16ENCODE(p, name_len);
     UINT16ENCODE(p, attr->shared->dt_size);
     UINT16ENCODE(p, attr->shared->ds_size);
