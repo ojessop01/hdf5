@@ -88,12 +88,13 @@ H5T__conv_array(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
                     HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL,
                                 "array datatypes do not have the same sizes of dimensions");
 
-            /* Initialize parent type conversion if necessary. We need to do this here because we need to
-             * report whether we need a background buffer or not. */
-            if (!cdata->priv) {
-                /* Allocate private data */
-                if (NULL == (priv = (H5T_conv_array_t *)(cdata->priv = calloc(1, sizeof(*priv)))))
+            /* Initialize or recalculate parent type conversion if necessary. We need to do this here because
+             * we need to report whether we need a background buffer or not. */
+            if (!cdata->priv || cdata->recalc) {
+                /* Allocate private data if not already allocated */
+                if (!cdata->priv && NULL == (cdata->priv = calloc(1, sizeof(*priv))))
                     HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, FAIL, "memory allocation failed");
+                priv = (H5T_conv_array_t *)cdata->priv;
 
                 /* Find conversion path between parent types */
                 if (NULL == (priv->tpath = H5T_path_find(src->shared->parent, dst->shared->parent))) {
@@ -106,6 +107,7 @@ H5T__conv_array(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
                 /* Array datatypes don't need a background buffer by themselves, but the parent type might.
                  * Pass the need_bkg field through to the upper layer. */
                 cdata->need_bkg = priv->tpath->cdata.need_bkg;
+                cdata->recalc   = false;
             }
 
             break;
@@ -128,6 +130,13 @@ H5T__conv_array(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
             if (NULL == conv_ctx)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_BADVALUE, FAIL, "invalid datatype conversion context pointer");
             priv = (H5T_conv_array_t *)cdata->priv;
+            if (cdata->recalc) {
+                if (NULL == (priv->tpath = H5T_path_find(src->shared->parent, dst->shared->parent)))
+                    HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL,
+                                "unable to convert between src and dest datatype");
+                cdata->need_bkg = priv->tpath->cdata.need_bkg;
+                cdata->recalc   = false;
+            }
 
             /* Initialize temporary conversion context */
             tmp_conv_ctx = *conv_ctx;

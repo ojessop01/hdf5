@@ -331,12 +331,25 @@ H5T__conv_order(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
                 HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "conversion not supported");
             switch (src->shared->type) {
                 case H5T_INTEGER:
+                    if (src->shared->u.atomic.prec != dst->shared->u.atomic.prec ||
+                        src->shared->u.atomic.u.i.sign != dst->shared->u.atomic.u.i.sign ||
+                        src->shared->u.atomic.lsb_pad != dst->shared->u.atomic.lsb_pad ||
+                        src->shared->u.atomic.msb_pad != dst->shared->u.atomic.msb_pad)
+                        HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "conversion not supported");
+                    break;
+
                 case H5T_BITFIELD:
-                    /* nothing to check */
+                    if (src->shared->u.atomic.prec != dst->shared->u.atomic.prec ||
+                        src->shared->u.atomic.lsb_pad != dst->shared->u.atomic.lsb_pad ||
+                        src->shared->u.atomic.msb_pad != dst->shared->u.atomic.msb_pad)
+                        HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "conversion not supported");
                     break;
 
                 case H5T_FLOAT:
-                    if (src->shared->u.atomic.u.f.sign != dst->shared->u.atomic.u.f.sign ||
+                    if (src->shared->u.atomic.prec != dst->shared->u.atomic.prec ||
+                        src->shared->u.atomic.lsb_pad != dst->shared->u.atomic.lsb_pad ||
+                        src->shared->u.atomic.msb_pad != dst->shared->u.atomic.msb_pad ||
+                        src->shared->u.atomic.u.f.sign != dst->shared->u.atomic.u.f.sign ||
                         src->shared->u.atomic.u.f.epos != dst->shared->u.atomic.u.f.epos ||
                         src->shared->u.atomic.u.f.esize != dst->shared->u.atomic.u.f.esize ||
                         src->shared->u.atomic.u.f.ebias != dst->shared->u.atomic.u.f.ebias ||
@@ -507,13 +520,29 @@ H5T__conv_order_opt(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
                 HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "conversion not supported");
             switch (src->shared->type) {
                 case H5T_INTEGER:
+                    if (src->shared->u.atomic.prec != dst->shared->u.atomic.prec ||
+                        src->shared->u.atomic.u.i.sign != dst->shared->u.atomic.u.i.sign ||
+                        src->shared->u.atomic.lsb_pad != dst->shared->u.atomic.lsb_pad ||
+                        src->shared->u.atomic.msb_pad != dst->shared->u.atomic.msb_pad)
+                        HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "conversion not supported");
+                    break;
+
                 case H5T_BITFIELD:
+                    if (src->shared->u.atomic.prec != dst->shared->u.atomic.prec ||
+                        src->shared->u.atomic.lsb_pad != dst->shared->u.atomic.lsb_pad ||
+                        src->shared->u.atomic.msb_pad != dst->shared->u.atomic.msb_pad)
+                        HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "conversion not supported");
+                    break;
+
                 case H5T_REFERENCE:
                     /* nothing to check */
                     break;
 
                 case H5T_FLOAT:
-                    if (src->shared->u.atomic.u.f.sign != dst->shared->u.atomic.u.f.sign ||
+                    if (src->shared->u.atomic.prec != dst->shared->u.atomic.prec ||
+                        src->shared->u.atomic.lsb_pad != dst->shared->u.atomic.lsb_pad ||
+                        src->shared->u.atomic.msb_pad != dst->shared->u.atomic.msb_pad ||
+                        src->shared->u.atomic.u.f.sign != dst->shared->u.atomic.u.f.sign ||
                         src->shared->u.atomic.u.f.epos != dst->shared->u.atomic.u.f.epos ||
                         src->shared->u.atomic.u.f.esize != dst->shared->u.atomic.u.f.esize ||
                         src->shared->u.atomic.u.f.ebias != dst->shared->u.atomic.u.f.ebias ||
