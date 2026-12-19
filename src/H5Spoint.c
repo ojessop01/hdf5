@@ -452,8 +452,9 @@ H5S__point_iter_get_seq_list(H5S_sel_iter_t *iter, size_t maxseq, size_t maxelem
 
         /* Check if this is a later point in the selection */
         if (curr_seq > 0) {
-            /* If a sorted sequence is requested, make certain we don't go backwards in the offset */
-            if ((iter->flags & H5S_SEL_ITER_GET_SEQ_LIST_SORTED) && loc < off[curr_seq - 1])
+            /* If a sorted sequence is requested, make certain we don't go backwards or overlap */
+            if ((iter->flags & H5S_SEL_ITER_GET_SEQ_LIST_SORTED) &&
+                loc < (off[curr_seq - 1] + len[curr_seq - 1]))
                 break;
 
             /* Check if this point extends the previous sequence */
@@ -563,7 +564,7 @@ static herr_t
 H5S__point_add(H5S_t *space, H5S_seloper_t op, size_t num_elem, const hsize_t *coord)
 {
     H5S_pnt_node_t *top = NULL, *curr = NULL, *new_node = NULL; /* Point selection nodes */
-    unsigned        u;                                          /* Counter */
+    size_t          u;                                          /* Counter */
     herr_t          ret_value = SUCCEED;                        /* Return value */
 
     FUNC_ENTER_PACKAGE
@@ -627,6 +628,10 @@ H5S__point_add(H5S_t *space, H5S_seloper_t op, size_t num_elem, const hsize_t *c
         /* Change the tail pointer if tail has not been set */
         if (NULL == space->select.sel_info.pnt_lst->tail)
             space->select.sel_info.pnt_lst->tail = curr;
+
+        /* Invalidate cached point list iteration position */
+        space->select.sel_info.pnt_lst->last_idx     = 0;
+        space->select.sel_info.pnt_lst->last_idx_pnt = NULL;
     }                             /* end if */
     else {                        /* op==H5S_SELECT_APPEND */
         H5S_pnt_node_t *tmp_node; /* Temporary point selection node */
