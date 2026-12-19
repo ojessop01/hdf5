@@ -2337,8 +2337,10 @@ H5D__create_piece_mem_map_hyper(const H5D_dset_io_info_t *dinfo)
     /* Set convenience pointer */
     fm = dinfo->layout_io_info.chunk_map;
 
-    /* Check for all I/O going to a single chunk */
-    if (H5SL_count(fm->dset_sel_pieces) == 1) {
+    /* Check for no I/O (empty selection) or all I/O going to a single chunk */
+    if (H5SL_count(fm->dset_sel_pieces) == 0)
+        HGOTO_DONE(SUCCEED);
+    else if (H5SL_count(fm->dset_sel_pieces) == 1) {
         /* Get the node */
         curr_node = H5SL_first(fm->dset_sel_pieces);
 
@@ -2462,8 +2464,10 @@ H5D__create_piece_mem_map_1d(const H5D_dset_io_info_t *dinfo)
     fm = dinfo->layout_io_info.chunk_map;
     assert(fm);
 
-    /* Check for all I/O going to a single chunk */
-    if (H5SL_count(fm->dset_sel_pieces) == 1) {
+    /* Check for no I/O (empty selection) or all I/O going to a single chunk */
+    if (H5SL_count(fm->dset_sel_pieces) == 0)
+        HGOTO_DONE(SUCCEED);
+    else if (H5SL_count(fm->dset_sel_pieces) == 1) {
         /* Get the node */
         curr_node = H5SL_first(fm->dset_sel_pieces);
 

@@ -580,9 +580,30 @@ H5S_extent_copy(H5S_t *dst, const H5S_t *src)
     assert(dst);
     assert(src);
 
-    /* Copy extent */
-    if (H5S__extent_copy_real(&(dst->extent), &(src->extent), true) < 0)
-        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy extent");
+    /* Self-copy is a no-op */
+    if (dst == src)
+        HGOTO_DONE(SUCCEED);
+
+    /* Save old rank to detect rank changes */
+    {
+        unsigned old_rank = dst->extent.rank;
+
+        /* Copy extent */
+        if (H5S__extent_copy_real(&(dst->extent), &(src->extent), true) < 0)
+            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy extent");
+
+        /* If the positive rank changed, any existing point/hyperslab selection
+         * has rank-dependent allocations and cannot be kept. */
+        if (dst->extent.rank > 0 && dst->extent.rank != old_rank) {
+            H5S_sel_type sel_type = H5S_GET_SELECT_TYPE(dst);
+            if (sel_type == H5S_SEL_POINTS || sel_type == H5S_SEL_HYPERSLABS) {
+                memset(dst->select.offset, 0, sizeof(dst->select.offset));
+                dst->select.offset_changed = false;
+                if (H5S_select_all(dst, true) < 0)
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't reset selection");
+            }
+        }
+    }
 
     /* If the selection is 'all', update the number of elements selected in the
      * destination space */
@@ -610,6 +631,10 @@ H5S__extent_copy_real(H5S_extent_t *dst, const H5S_extent_t *src, bool copy_max)
     herr_t   ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_PACKAGE
+
+    /* Self-copy is a no-op */
+    if (dst == src)
+        HGOTO_DONE(SUCCEED);
 
     /* Release destination extent before we copy over it */
     if (H5S__extent_release(dst) < 0)
@@ -1254,6 +1279,7 @@ done:
 herr_t
 H5S_set_extent_simple(H5S_t *space, unsigned rank, const hsize_t *dims, const hsize_t *max)
 {
+    unsigned old_rank;            /* Previous dataspace rank */
     unsigned u;                   /* Local index variable */
     herr_t   ret_value = SUCCEED; /* Return value */
 
@@ -1262,6 +1288,8 @@ H5S_set_extent_simple(H5S_t *space, unsigned rank, const hsize_t *dims, const hs
     /* Check args */
     if (rank > H5S_MAX_RANK)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADRANGE, FAIL, "dataspace rank too large: %u", rank);
+
+    old_rank = space->extent.rank;
 
     /* shift out of the previous state to a "simple" dataspace.  */
     if (H5S__extent_release(&space->extent) < 0)
@@ -1303,6 +1331,14 @@ H5S_set_extent_simple(H5S_t *space, unsigned rank, const hsize_t *dims, const hs
     /* Set offset to zeros */
     memset(space->select.offset, 0, sizeof(hsize_t) * space->extent.rank);
     space->select.offset_changed = false;
+
+    /* Reset rank-dependent selections if the positive rank changed */
+    if (space->extent.rank > 0 && old_rank != space->extent.rank) {
+        H5S_sel_type sel_type = H5S_GET_SELECT_TYPE(space);
+        if (sel_type == H5S_SEL_POINTS || sel_type == H5S_SEL_HYPERSLABS)
+            if (H5S_select_all(space, true) < 0)
+                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't reset selection");
+    }
 
     /* If the selection is 'all', update the number of elements selected */
     if (H5S_GET_SELECT_TYPE(space) == H5S_SEL_ALL)
@@ -1743,7 +1779,15 @@ H5Sset_extent_none(hid_t space_id)
     if (H5S__extent_release(&space->extent) < 0)
         HGOTO_ERROR(H5E_RESOURCE, H5E_CANTDELETE, FAIL, "can't release previous dataspace");
 
-    space->extent.type = H5S_NULL;
+    space->extent.type    = H5S_NULL;
+    space->extent.version = H5O_SDSPACE_VERSION_2;
+    space->extent.rank    = 0;
+    space->extent.nelem   = 0;
+
+    /* If the selection is 'all', update the number of elements selected */
+    if (H5S_GET_SELECT_TYPE(space) == H5S_SEL_ALL)
+        if (H5S_select_all(space, false) < 0)
+            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't update all selection");
 
 done:
     FUNC_LEAVE_API(ret_value)

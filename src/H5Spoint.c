@@ -452,8 +452,9 @@ H5S__point_iter_get_seq_list(H5S_sel_iter_t *iter, size_t maxseq, size_t maxelem
 
         /* Check if this is a later point in the selection */
         if (curr_seq > 0) {
-            /* If a sorted sequence is requested, make certain we don't go backwards in the offset */
-            if ((iter->flags & H5S_SEL_ITER_GET_SEQ_LIST_SORTED) && loc < off[curr_seq - 1])
+            /* If a sorted sequence is requested, make certain we don't go backwards or overlap */
+            if ((iter->flags & H5S_SEL_ITER_GET_SEQ_LIST_SORTED) &&
+                loc < (off[curr_seq - 1] + len[curr_seq - 1]))
                 break;
 
             /* Check if this point extends the previous sequence */
@@ -563,7 +564,7 @@ static herr_t
 H5S__point_add(H5S_t *space, H5S_seloper_t op, size_t num_elem, const hsize_t *coord)
 {
     H5S_pnt_node_t *top = NULL, *curr = NULL, *new_node = NULL; /* Point selection nodes */
-    unsigned        u;                                          /* Counter */
+    size_t          u;                                          /* Counter */
     herr_t          ret_value = SUCCEED;                        /* Return value */
 
     FUNC_ENTER_PACKAGE
@@ -627,6 +628,10 @@ H5S__point_add(H5S_t *space, H5S_seloper_t op, size_t num_elem, const hsize_t *c
         /* Change the tail pointer if tail has not been set */
         if (NULL == space->select.sel_info.pnt_lst->tail)
             space->select.sel_info.pnt_lst->tail = curr;
+
+        /* Invalidate cached point list iteration position */
+        space->select.sel_info.pnt_lst->last_idx     = 0;
+        space->select.sel_info.pnt_lst->last_idx_pnt = NULL;
     }                             /* end if */
     else {                        /* op==H5S_SELECT_APPEND */
         H5S_pnt_node_t *tmp_node; /* Temporary point selection node */
@@ -978,10 +983,10 @@ H5S__point_is_valid(const H5S_t *space)
     /* Check each dimension */
     for (u = 0; u < space->extent.rank; u++) {
         /* Bounds check the selected point + offset against the extent */
-        if ((space->select.sel_info.pnt_lst->high_bounds[u] + (hsize_t)space->select.offset[u]) >
-            space->extent.size[u])
-            HGOTO_DONE(false);
         if (((hssize_t)space->select.sel_info.pnt_lst->low_bounds[u] + space->select.offset[u]) < 0)
+            HGOTO_DONE(false);
+        if ((hsize_t)((hssize_t)space->select.sel_info.pnt_lst->high_bounds[u] + space->select.offset[u]) >=
+            space->extent.size[u])
             HGOTO_DONE(false);
     } /* end for */
 
@@ -1071,10 +1076,14 @@ H5S__point_get_version_enc_size(const H5S_t *space, uint32_t *version, uint8_t *
 
     FUNC_ENTER_PACKAGE
 
-    /* Get bounding box for the selection */
+    /* Use raw (un-offset) high bounds because serialization encodes raw coordinates */
     memset(bounds_end, 0, sizeof(bounds_end));
-    if (H5S__point_bounds(space, bounds_start, bounds_end) < 0)
-        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
+    if (space->extent.rank > 0) {
+        assert(space->select.sel_info.pnt_lst);
+        H5MM_memcpy(bounds_end, space->select.sel_info.pnt_lst->high_bounds,
+                    sizeof(hsize_t) * space->extent.rank);
+    }
+    (void)bounds_start;
 
     /* Determine whether number of points or high bounds exceeds (2^32 - 1) */
     if (space->select.num_elem > H5S_UINT32_MAX)
@@ -2273,7 +2282,16 @@ H5S__point_project_scalar(const H5S_t *space, hsize_t *offset)
                     "point selection of one element has more than one node!");
 
     /* Calculate offset of selection in projected buffer */
-    *offset = H5VM_array_offset(space->extent.rank, space->extent.size, node->pnt);
+    if (space->select.offset_changed) {
+        hsize_t  pnt[H5S_MAX_RANK];
+        unsigned u;
+
+        for (u = 0; u < space->extent.rank; u++)
+            pnt[u] = (hsize_t)((hssize_t)node->pnt[u] + space->select.offset[u]);
+        *offset = H5VM_array_offset(space->extent.rank, space->extent.size, pnt);
+    }
+    else
+        *offset = H5VM_array_offset(space->extent.rank, space->extent.size, node->pnt);
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
@@ -2323,7 +2341,9 @@ H5S__point_project_simple(const H5S_t *base_space, H5S_t *new_space, hsize_t *of
 
         /* Calculate offset of selection in projected buffer */
         memset(block, 0, sizeof(block));
-        H5MM_memcpy(block, base_space->select.sel_info.pnt_lst->head->pnt, sizeof(hsize_t) * rank_diff);
+        for (u = 0; u < rank_diff; u++)
+            block[u] = (hsize_t)((hssize_t)base_space->select.sel_info.pnt_lst->head->pnt[u] +
+                                 base_space->select.offset[u]);
         *offset = H5VM_array_offset(base_space->extent.rank, base_space->extent.size, block);
 
         /* Iterate through base space's point nodes, copying the point information */

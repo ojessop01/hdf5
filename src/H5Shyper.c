@@ -568,7 +568,9 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
     /* Check args */
     assert(space && H5S_SEL_HYPERSLABS == H5S_GET_SELECT_TYPE(space));
     assert(iter);
-    assert(space->select.sel_info.hslab->unlim_dim < 0);
+    if (space->select.sel_info.hslab->unlim_dim >= 0)
+        HGOTO_ERROR(H5E_DATASPACE, H5E_UNSUPPORTED, FAIL,
+                    "cannot iterate over an unlimited hyperslab selection");
 
     /* Initialize the hyperslab iterator's rank */
     iter->u.hyp.iter_rank = 0;
@@ -5951,10 +5953,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
     tail_span = span_tree->tail;
 
     /* Determine if tail span includes a portion of the coordinate */
-    /* (Should never happen with the lowest level in the span tree) */
     if (coords[0] >= tail_span->low && coords[0] <= tail_span->high) {
         H5S_hyper_span_t *prev_down_tail_span;      /* Pointer to previous down spans' tail pointer */
         hsize_t           prev_down_tail_span_high; /* Value of previous down spans' tail's high value */
+
+        /* Duplicate element at bottom level is already covered */
+        if (rank == 1)
+            HGOTO_DONE(SUCCEED);
 
         /* Retain into about down spans' tail */
         prev_down_tail_span      = tail_span->down->tail;
@@ -5965,7 +5970,7 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
         if (H5S__hyper_add_span_element_helper(tail_span->down, rank - 1, &coords[1], first_dim_modified) < 0)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTINSERT, FAIL, "can't insert coordinate into span tree");
 
-        /* Check & update high bounds for lower dimensions */
+        /* Check & update low/high bounds for lower dimensions */
         if (*first_dim_modified >= 0) {
             unsigned first_dim;             /* First dimension modified, relative to this span tree */
             bool     first_dim_set = false; /* Whether first dimension modified is set */
@@ -5980,6 +5985,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
             /* Iterate through coordinates */
             for (u = first_dim; u < rank; u++) {
                 /* Check if coordinate is outside the bounds for this span tree */
+                if (coords[u] < span_tree->low_bounds[u]) {
+                    span_tree->low_bounds[u] = coords[u];
+                    if (!first_dim_set) {
+                        *first_dim_modified = (int)u;
+                        first_dim_set       = true;
+                    }
+                }
                 if (coords[u] > span_tree->high_bounds[u]) {
                     /* Update high bounds for this tree */
                     span_tree->high_bounds[u] = coords[u];
@@ -6131,10 +6143,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
         assert(coords[0] > span_tree->high_bounds[0]);
         span_tree->high_bounds[0] = coords[0];
 
-        /* Update high bounds for dimensions below this one */
-        for (u = 1; u < rank; u++)
+        /* Update low and high bounds for dimensions below this one */
+        for (u = 1; u < rank; u++) {
+            if (coords[u] < span_tree->low_bounds[u])
+                span_tree->low_bounds[u] = coords[u];
             if (coords[u] > span_tree->high_bounds[u])
                 span_tree->high_bounds[u] = coords[u];
+        }
 
         /* Need to signal to higher dimensions that high bounds changed */
         *first_dim_modified = 0;
@@ -10177,9 +10192,18 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
 
                 case H5S_SELECT_XOR:  /* Binary "xor" operation for hyperslabs */
                 case H5S_SELECT_NOTB: /* Binary "A not B" operation for hyperslabs */
-                    /* Convert current "all" selection to "real" hyperslab selection */
-                    /* Then allow operation to proceed */
-                    {
+                    if (0 == space->extent.nelem) {
+                        /* Zero-sized "all" selection has no elements: treat as "none" */
+                        if (H5S_select_none(space) < 0)
+                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
+                        if (op == H5S_SELECT_XOR)
+                            op = H5S_SELECT_SET;
+                        else
+                            HGOTO_DONE(SUCCEED);
+                    }
+                    else {
+                        /* Convert current "all" selection to "real" hyperslab selection */
+                        /* Then allow operation to proceed */
                         const hsize_t *tmp_start;  /* Temporary start information */
                         const hsize_t *tmp_stride; /* Temporary stride information */
                         const hsize_t *tmp_count;  /* Temporary count information */
@@ -10194,7 +10218,7 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
                         if (H5S_select_hyperslab(space, H5S_SELECT_SET, tmp_start, tmp_stride, tmp_count,
                                                  tmp_block) < 0)
                             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't convert selection");
-                    } /* end case */
+                    } /* end else */
                     break;
 
                 case H5S_SELECT_NOTA: /* Binary "B not A" operation for hyperslabs */

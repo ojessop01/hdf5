@@ -2459,9 +2459,11 @@ H5Pget_virtual_srcspace(hid_t dcpl_id, size_t idx)
     /* Attempt to open source dataset and patch extent if extent status is not
      * H5O_VIRTUAL_STATUS_CORRECT?  -NAF */
     /* If source space status is H5O_VIRTUAL_STATUS_INVALID, patch with bounds
-     * of selection */
+     * of selection (skip ALL/NONE selections whose unpatched 0-extent has no bounds) */
     if ((H5O_VIRTUAL_STATUS_INVALID == layout.storage.u.virt.list[idx].source_space_status) &&
-        (layout.storage.u.virt.list[idx].unlim_dim_source < 0)) {
+        (layout.storage.u.virt.list[idx].unlim_dim_source < 0) &&
+        (H5S_SEL_ALL != H5S_GET_SELECT_TYPE(layout.storage.u.virt.list[idx].source_select)) &&
+        (H5S_SEL_NONE != H5S_GET_SELECT_TYPE(layout.storage.u.virt.list[idx].source_select))) {
         hsize_t bounds_start[H5S_MAX_RANK];
         hsize_t bounds_end[H5S_MAX_RANK];
         int     rank;

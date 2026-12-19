@@ -3658,6 +3658,124 @@ test_versionbounds(void)
 
 /****************************************************************
 **
+**  test_h5s_extent_and_zero_all_fixes():
+**      Regression tests for H5Sextent_copy self-copy and rank
+**      change selection reset, H5Sset_extent_none version/nelem
+**      reset, and zero-sized H5S_SEL_ALL bounds/XOR handling.
+**
+****************************************************************/
+static void
+test_h5s_extent_and_zero_all_fixes(void)
+{
+    herr_t ret;
+
+    /* 1. H5Sextent_copy self-copy must be a no-op */
+    {
+        hsize_t  dims[2] = {4, 5};
+        hid_t    sid;
+        int      ndims;
+        hssize_t npts;
+
+        sid = H5Screate_simple(2, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sextent_copy(sid, sid);
+        CHECK(ret, FAIL, "H5Sextent_copy self");
+        ndims = H5Sget_simple_extent_ndims(sid);
+        VERIFY(ndims, 2, "H5Sget_simple_extent_ndims after self-copy");
+        npts = H5Sget_simple_extent_npoints(sid);
+        VERIFY(npts, 20, "H5Sget_simple_extent_npoints after self-copy");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 2. Zero-sized H5S_SEL_ALL bounds must fail cleanly (not UINT64_MAX), and XOR must succeed */
+    {
+        hsize_t  dims[1]    = {0};
+        hsize_t  maxdims[1] = {H5S_UNLIMITED};
+        hsize_t  bs[1]      = {99};
+        hsize_t  be[1]      = {99};
+        hsize_t  start[1]   = {0};
+        hsize_t  count[1]   = {2};
+        hid_t    sid;
+        hssize_t npts;
+
+        sid = H5Screate_simple(1, dims, maxdims);
+        CHECK(sid, FAIL, "H5Screate_simple zero");
+        H5E_BEGIN_TRY
+        {
+            ret = H5Sget_select_bounds(sid, bs, be);
+        }
+        H5E_END_TRY
+        VERIFY(ret, FAIL, "H5Sget_select_bounds on zero-sized ALL");
+
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_XOR, start, NULL, count, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab XOR on zero-sized ALL");
+        npts = H5Sget_select_npoints(sid);
+        VERIFY(npts, 2, "H5Sget_select_npoints after XOR on zero-sized ALL");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 3. H5Sset_extent_none followed by H5Sencode2/H5Sdecode must preserve H5S_NULL */
+    {
+        hsize_t        dims[1] = {4};
+        size_t         nalloc  = 0;
+        unsigned char *buf     = NULL;
+        hid_t          sid, fapl, dec;
+        H5S_class_t    cls;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sset_extent_none(sid);
+        CHECK(ret, FAIL, "H5Sset_extent_none");
+        fapl = H5Pcreate(H5P_FILE_ACCESS);
+        CHECK(fapl, FAIL, "H5Pcreate");
+        ret = H5Sencode2(sid, NULL, &nalloc, fapl);
+        CHECK(ret, FAIL, "H5Sencode2 size");
+        buf = (unsigned char *)malloc(nalloc);
+        CHECK_PTR(buf, "malloc");
+        ret = H5Sencode2(sid, buf, &nalloc, fapl);
+        CHECK(ret, FAIL, "H5Sencode2");
+        dec = H5Sdecode(buf);
+        CHECK(dec, FAIL, "H5Sdecode");
+        cls = H5Sget_simple_extent_type(dec);
+        VERIFY(cls, H5S_NULL, "H5Sget_simple_extent_type after H5Sset_extent_none");
+        free(buf);
+        ret = H5Sclose(dec);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Pclose(fapl);
+        CHECK(ret, FAIL, "H5Pclose");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 4. Rank-changing H5Sextent_copy must reset rank-dependent point selection */
+    {
+        hsize_t  d1[1]  = {10};
+        hsize_t  d4[4]  = {10, 10, 10, 10};
+        hsize_t  pt[1]  = {5};
+        hssize_t adj[4] = {0, 0, 0, 0};
+        hid_t    s1, s4;
+
+        s1 = H5Screate_simple(1, d1, NULL);
+        CHECK(s1, FAIL, "H5Screate_simple 1D");
+        s4 = H5Screate_simple(4, d4, NULL);
+        CHECK(s4, FAIL, "H5Screate_simple 4D");
+        ret = H5Sselect_elements(s1, H5S_SELECT_SET, (size_t)1, pt);
+        CHECK(ret, FAIL, "H5Sselect_elements");
+        ret = H5Sextent_copy(s1, s4);
+        CHECK(ret, FAIL, "H5Sextent_copy rank change");
+        ret = H5Sselect_adjust(s1, adj);
+        CHECK(ret, FAIL, "H5Sselect_adjust after rank-changing extent copy");
+        ret = H5Sclose(s4);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(s1);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+} /* end test_h5s_extent_and_zero_all_fixes() */
+
+/****************************************************************
+**
 **  test_h5s(): Main H5S (dataspace) testing routine.
 **
 ****************************************************************/
@@ -3712,6 +3830,7 @@ test_h5s(void H5_ATTR_UNUSED *params)
     test_h5s_bug6();         /* Test bug found in H5S__hyper_make_spans() */
     test_h5s_bug7();         /* Test bug found in H5S__hyper_new_span_info() */
     test_versionbounds();    /* Test version bounds with dataspace */
+    test_h5s_extent_and_zero_all_fixes();
 } /* test_h5s() */
 
 /*-------------------------------------------------------------------------
