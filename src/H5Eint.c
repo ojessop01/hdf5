@@ -568,7 +568,7 @@ H5E__get_class_name(const H5E_cls_t *cls, char *name, size_t size)
     len = (ssize_t)strlen(cls->cls_name);
 
     /* Set the user's buffer, if provided */
-    if (name) {
+    if (name && size > 0) {
         strncpy(name, cls->cls_name, size);
         if ((size_t)len >= size)
             name[size - 1] = '\0';
@@ -970,7 +970,7 @@ H5E__get_msg(const H5E_msg_t *msg, H5E_type_t *type, char *msg_str, size_t size)
     len = (ssize_t)strlen(msg->msg);
 
     /* Copy the message into the user's buffer, if given */
-    if (msg_str) {
+    if (msg_str && size > 0) {
         strncpy(msg_str, msg->msg, size);
         if ((size_t)len >= size)
             msg_str[size - 1] = '\0';
