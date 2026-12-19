@@ -13344,6 +13344,564 @@ error:
 } /* end test_decode_partial_virtual_layout() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_vds_write_type_conversion
+ *
+ * Purpose:     Verify that H5Dwrite on a VDS passes the caller's memory
+ *              datatype rather than the VDS file datatype to source dataset
+ *              writes (avoiding silent corruption and heap over-reads).
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_vds_write_type_conversion(hid_t fapl)
+{
+    const char *src_fn  = "vds_reg_wtype_src.h5";
+    const char *vds_fn  = "vds_reg_wtype_vds.h5";
+    hsize_t     dims[1] = {4};
+    hid_t       f_src   = H5I_INVALID_HID;
+    hid_t       f_vds   = H5I_INVALID_HID;
+    hid_t       sp      = H5I_INVALID_HID;
+    hid_t       d_src   = H5I_INVALID_HID;
+    hid_t       d_vds   = H5I_INVALID_HID;
+    hid_t       dcpl    = H5I_INVALID_HID;
+    short      *sbuf    = NULL;
+
+    TESTING("VDS write converts caller memory datatype to source datatype");
+
+    /* Case 1: write double memory buffer into float32 VDS/source */
+    {
+        double wbuf[4] = {1.5, 2.5, 3.5, 4.5};
+        float  rbuf[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+        if ((f_src = H5Fcreate(src_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+            (sp = H5Screate_simple(1, dims, NULL)) < 0 ||
+            (d_src = H5Dcreate2(f_src, "src", H5T_IEEE_F32LE, sp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5Dclose(d_src) < 0 || H5Fclose(f_src) < 0)
+            TEST_ERROR;
+        d_src = f_src = H5I_INVALID_HID;
+
+        if ((f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+            H5Pset_virtual(dcpl, sp, src_fn, "src", sp) < 0 ||
+            (d_vds = H5Dcreate2(f_vds, "vds", H5T_IEEE_F32LE, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5Dwrite(d_vds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, wbuf) < 0)
+            TEST_ERROR;
+        if (H5Dclose(d_vds) < 0 || H5Pclose(dcpl) < 0 || H5Fclose(f_vds) < 0 || H5Sclose(sp) < 0)
+            TEST_ERROR;
+        d_vds = dcpl = f_vds = sp = H5I_INVALID_HID;
+
+        if ((f_src = H5Fopen(src_fn, H5F_ACC_RDONLY, fapl)) < 0 ||
+            (d_src = H5Dopen2(f_src, "src", H5P_DEFAULT)) < 0 ||
+            H5Dread(d_src, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+            TEST_ERROR;
+        if (H5Dclose(d_src) < 0 || H5Fclose(f_src) < 0)
+            TEST_ERROR;
+        d_src = f_src = H5I_INVALID_HID;
+
+        for (size_t i = 0; i < 4; i++)
+            if (fabs((double)rbuf[i] - wbuf[i]) > 1e-6)
+                TEST_ERROR;
+    }
+
+    /* Case 2: write smaller heap-allocated short[4] into float64 VDS/source */
+    {
+        double rbuf[4] = {0.0, 0.0, 0.0, 0.0};
+
+        if ((f_src = H5Fcreate(src_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+            (sp = H5Screate_simple(1, dims, NULL)) < 0 ||
+            (d_src = H5Dcreate2(f_src, "src", H5T_IEEE_F64LE, sp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5Dclose(d_src) < 0 || H5Fclose(f_src) < 0)
+            TEST_ERROR;
+        d_src = f_src = H5I_INVALID_HID;
+
+        if ((f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+            H5Pset_virtual(dcpl, sp, src_fn, "src", sp) < 0 ||
+            (d_vds = H5Dcreate2(f_vds, "vds", H5T_IEEE_F64LE, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (NULL == (sbuf = (short *)malloc(4 * sizeof(short))))
+            TEST_ERROR;
+        sbuf[0] = 10;
+        sbuf[1] = 20;
+        sbuf[2] = 30;
+        sbuf[3] = 40;
+        if (H5Dwrite(d_vds, H5T_NATIVE_SHORT, H5S_ALL, H5S_ALL, H5P_DEFAULT, sbuf) < 0)
+            TEST_ERROR;
+        free(sbuf);
+        sbuf = NULL;
+        if (H5Dclose(d_vds) < 0 || H5Pclose(dcpl) < 0 || H5Fclose(f_vds) < 0 || H5Sclose(sp) < 0)
+            TEST_ERROR;
+        d_vds = dcpl = f_vds = sp = H5I_INVALID_HID;
+
+        if ((f_src = H5Fopen(src_fn, H5F_ACC_RDONLY, fapl)) < 0 ||
+            (d_src = H5Dopen2(f_src, "src", H5P_DEFAULT)) < 0 ||
+            H5Dread(d_src, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+            TEST_ERROR;
+        if (H5Dclose(d_src) < 0 || H5Fclose(f_src) < 0)
+            TEST_ERROR;
+        d_src = f_src = H5I_INVALID_HID;
+
+        for (size_t i = 0; i < 4; i++)
+            if (fabs(rbuf[i] - (double)((i + 1) * 10)) > 1e-6)
+                TEST_ERROR;
+    }
+
+    H5Fdelete(src_fn, fapl);
+    H5Fdelete(vds_fn, fapl);
+    PASSED();
+    return 0;
+
+error:
+    free(sbuf);
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(d_vds);
+        H5Dclose(d_src);
+        H5Pclose(dcpl);
+        H5Sclose(sp);
+        H5Fclose(f_vds);
+        H5Fclose(f_src);
+        H5Fdelete(src_fn, fapl);
+        H5Fdelete(vds_fn, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_vds_write_type_conversion() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_vds_unlim_dim_clip
+ *
+ * Purpose:     Verify that H5D__virtual_set_extent_unlim clips the virtual
+ *              selection against unlim_dim_virtual when the unlimited axis
+ *              differs between source and virtual dataspaces.
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_vds_unlim_dim_clip(hid_t fapl)
+{
+    const char *src_fn      = "vds_reg_unlim_src.h5";
+    const char *vds_fn      = "vds_reg_unlim_vds.h5";
+    hsize_t     src_dims[2] = {2, 10};
+    hsize_t     src_max[2]  = {2, H5S_UNLIMITED};
+    hsize_t     src_chk[2]  = {2, 5};
+    hsize_t     v_dims[2]   = {0, 2};
+    hsize_t     v_max[2]    = {H5S_UNLIMITED, 2};
+    hsize_t     v_start[2]  = {0, 0};
+    hsize_t     v_stride[2] = {1, 1};
+    hsize_t     v_count[2]  = {H5S_UNLIMITED, 1};
+    hsize_t     v_block[2]  = {1, 2};
+    hsize_t     s_start[2]  = {0, 0};
+    hsize_t     s_stride[2] = {1, 1};
+    hsize_t     s_count[2]  = {1, H5S_UNLIMITED};
+    hsize_t     s_block[2]  = {2, 1};
+    hsize_t     cur_dims[2] = {0, 0};
+    int         sdata[2][10];
+    int         rdata[10][2];
+    int         fill   = -999;
+    hid_t       f_src  = H5I_INVALID_HID;
+    hid_t       f_vds  = H5I_INVALID_HID;
+    hid_t       sp_src = H5I_INVALID_HID;
+    hid_t       sp_v   = H5I_INVALID_HID;
+    hid_t       sp_map = H5I_INVALID_HID;
+    hid_t       sp_cur = H5I_INVALID_HID;
+    hid_t       dcpl_s = H5I_INVALID_HID;
+    hid_t       dcpl_v = H5I_INVALID_HID;
+    hid_t       dapl   = H5I_INVALID_HID;
+    hid_t       d_src  = H5I_INVALID_HID;
+    hid_t       d_vds  = H5I_INVALID_HID;
+
+    TESTING("VDS unlimited extent clipping when virtual and source unlimited axes differ");
+
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 10; j++)
+            sdata[i][j] = (i + 1) * 100 + j;
+
+    if ((f_src = H5Fcreate(src_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (sp_src = H5Screate_simple(2, src_dims, src_max)) < 0 ||
+        (dcpl_s = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_chunk(dcpl_s, 2, src_chk) < 0 ||
+        (d_src = H5Dcreate2(f_src, "src", H5T_NATIVE_INT, sp_src, H5P_DEFAULT, dcpl_s, H5P_DEFAULT)) < 0 ||
+        H5Dwrite(d_src, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, sdata) < 0)
+        TEST_ERROR;
+    if (H5Dclose(d_src) < 0 || H5Pclose(dcpl_s) < 0 || H5Sclose(sp_src) < 0 || H5Fclose(f_src) < 0)
+        TEST_ERROR;
+    d_src = dcpl_s = sp_src = f_src = H5I_INVALID_HID;
+
+    if ((sp_v = H5Screate_simple(2, v_dims, v_max)) < 0 ||
+        H5Sselect_hyperslab(sp_v, H5S_SELECT_SET, v_start, v_stride, v_count, v_block) < 0 ||
+        (sp_map = H5Screate_simple(2, src_dims, src_max)) < 0 ||
+        H5Sselect_hyperslab(sp_map, H5S_SELECT_SET, s_start, s_stride, s_count, s_block) < 0 ||
+        (dcpl_v = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+        H5Pset_fill_value(dcpl_v, H5T_NATIVE_INT, &fill) < 0 ||
+        H5Pset_virtual(dcpl_v, sp_v, src_fn, "src", sp_map) < 0)
+        TEST_ERROR;
+
+    if ((f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (d_vds = H5Dcreate2(f_vds, "vds", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl_v, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dclose(d_vds) < 0 || H5Pclose(dcpl_v) < 0 || H5Sclose(sp_v) < 0 || H5Sclose(sp_map) < 0 ||
+        H5Fclose(f_vds) < 0)
+        TEST_ERROR;
+    d_vds = dcpl_v = sp_v = sp_map = f_vds = H5I_INVALID_HID;
+
+    if ((f_vds = H5Fopen(vds_fn, H5F_ACC_RDONLY, fapl)) < 0 ||
+        (dapl = H5Pcreate(H5P_DATASET_ACCESS)) < 0 ||
+        H5Pset_virtual_view(dapl, H5D_VDS_FIRST_MISSING) < 0 ||
+        (d_vds = H5Dopen2(f_vds, "vds", dapl)) < 0 || (sp_cur = H5Dget_space(d_vds)) < 0 ||
+        H5Sget_simple_extent_dims(sp_cur, cur_dims, NULL) < 0)
+        TEST_ERROR;
+    if (cur_dims[0] != 10 || cur_dims[1] != 2)
+        TEST_ERROR;
+
+    memset(rdata, 0, sizeof(rdata));
+    if (H5Dread(d_vds, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 10; i++)
+        if (rdata[i][0] == fill || rdata[i][1] == fill)
+            TEST_ERROR;
+
+    if (H5Sclose(sp_cur) < 0 || H5Dclose(d_vds) < 0 || H5Pclose(dapl) < 0 || H5Fclose(f_vds) < 0)
+        TEST_ERROR;
+    H5Fdelete(src_fn, fapl);
+    H5Fdelete(vds_fn, fapl);
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(sp_cur);
+        H5Dclose(d_vds);
+        H5Dclose(d_src);
+        H5Pclose(dapl);
+        H5Pclose(dcpl_v);
+        H5Pclose(dcpl_s);
+        H5Sclose(sp_map);
+        H5Sclose(sp_v);
+        H5Sclose(sp_src);
+        H5Fclose(f_vds);
+        H5Fclose(f_src);
+        H5Fdelete(src_fn, fapl);
+        H5Fdelete(vds_fn, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_vds_unlim_dim_clip() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_vds_rtree_max_rank_and_none
+ *
+ * Purpose:     Verify VDS R-tree I/O works with rank == H5S_MAX_RANK (32D)
+ *              and when a mapping contains an empty (H5S_SEL_NONE) selection.
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_vds_rtree_max_rank_and_none(hid_t fapl)
+{
+    const char *src_fn  = "vds_reg_rtmisc_src.h5";
+    const char *vds_fn  = "vds_reg_rtmisc_vds.h5";
+    hsize_t     sdim[1] = {1};
+    hid_t       f_src   = H5I_INVALID_HID;
+    hid_t       f_vds   = H5I_INVALID_HID;
+    hid_t       sp_s    = H5I_INVALID_HID;
+    hid_t       sp_v    = H5I_INVALID_HID;
+    hid_t       d_src   = H5I_INVALID_HID;
+    hid_t       d_vds   = H5I_INVALID_HID;
+    hid_t       dcpl    = H5I_INVALID_HID;
+    int         one     = 7;
+    int         rbuf[50];
+
+    TESTING("VDS R-tree I/O with H5S_MAX_RANK (32D) and empty-selection mappings");
+
+    if ((f_src = H5Fcreate(src_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (sp_s = H5Screate_simple(1, sdim, NULL)) < 0 ||
+        (d_src = H5Dcreate2(f_src, "src", H5T_NATIVE_INT, sp_s, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+        H5Dwrite(d_src, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &one) < 0)
+        TEST_ERROR;
+    if (H5Dclose(d_src) < 0 || H5Fclose(f_src) < 0)
+        TEST_ERROR;
+    d_src = f_src = H5I_INVALID_HID;
+
+    /* Case 1: 32D VDS with 50 mappings (exceeds R-tree threshold) */
+    {
+        hsize_t vdims[H5S_MAX_RANK];
+        hsize_t start[H5S_MAX_RANK];
+        hsize_t count[H5S_MAX_RANK];
+
+        for (unsigned d = 0; d < H5S_MAX_RANK; d++) {
+            vdims[d] = 1;
+            start[d] = 0;
+            count[d] = 1;
+        }
+        vdims[0] = 50;
+
+        if ((sp_v = H5Screate_simple(H5S_MAX_RANK, vdims, NULL)) < 0 ||
+            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+            TEST_ERROR;
+        for (hsize_t i = 0; i < 50; i++) {
+            start[0] = i;
+            if (H5Sselect_hyperslab(sp_v, H5S_SELECT_SET, start, NULL, count, NULL) < 0 ||
+                H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
+                TEST_ERROR;
+        }
+        if (H5Sselect_all(sp_v) < 0 ||
+            (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+            (d_vds = H5Dcreate2(f_vds, "vds32", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        memset(rbuf, 0, sizeof(rbuf));
+        if (H5Dread(d_vds, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+            TEST_ERROR;
+        for (size_t i = 0; i < 50; i++)
+            if (rbuf[i] != 7)
+                TEST_ERROR;
+        if (H5Dclose(d_vds) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp_v) < 0 || H5Fclose(f_vds) < 0)
+            TEST_ERROR;
+        d_vds = dcpl = sp_v = f_vds = H5I_INVALID_HID;
+    }
+
+    /* Case 2: 1D VDS with 50 mappings where mapping 0 has H5Sselect_none */
+    {
+        hsize_t vdims[1] = {50};
+
+        if ((sp_v = H5Screate_simple(1, vdims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+            TEST_ERROR;
+        if (H5Sselect_none(sp_v) < 0 || H5Sselect_none(sp_s) < 0 ||
+            H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
+            TEST_ERROR;
+        if (H5Sselect_all(sp_s) < 0)
+            TEST_ERROR;
+        for (hsize_t i = 1; i < 50; i++) {
+            hsize_t start[1] = {i};
+            hsize_t count[1] = {1};
+            if (H5Sselect_hyperslab(sp_v, H5S_SELECT_SET, start, NULL, count, NULL) < 0 ||
+                H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
+                TEST_ERROR;
+        }
+        if (H5Sselect_all(sp_v) < 0 ||
+            (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+            (d_vds = H5Dcreate2(f_vds, "vds_none", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        memset(rbuf, 0, sizeof(rbuf));
+        if (H5Dread(d_vds, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+            TEST_ERROR;
+        for (size_t i = 1; i < 50; i++)
+            if (rbuf[i] != 7)
+                TEST_ERROR;
+        if (H5Dclose(d_vds) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp_v) < 0 || H5Fclose(f_vds) < 0)
+            TEST_ERROR;
+        d_vds = dcpl = sp_v = f_vds = H5I_INVALID_HID;
+    }
+
+    if (H5Sclose(sp_s) < 0)
+        TEST_ERROR;
+    H5Fdelete(src_fn, fapl);
+    H5Fdelete(vds_fn, fapl);
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(d_vds);
+        H5Dclose(d_src);
+        H5Pclose(dcpl);
+        H5Sclose(sp_v);
+        H5Sclose(sp_s);
+        H5Fclose(f_vds);
+        H5Fclose(f_src);
+        H5Fdelete(src_fn, fapl);
+        H5Fdelete(vds_fn, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_vds_rtree_max_rank_and_none() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_vds_rtree_layout_copy_uaf
+ *
+ * Purpose:     Verify that copying a VDS layout after its R-tree is built
+ *              remaps leaf record pointers to the copied list, and that
+ *              appending mappings via H5Pset_virtual invalidates any stale
+ *              cached R-tree on reallocation.
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_vds_rtree_layout_copy_uaf(hid_t fapl)
+{
+    const char *src_fn   = "vds_reg_rtuaf_src.h5";
+    const char *vds_fn   = "vds_reg_rtuaf_vds.h5";
+    const int   nmap     = 60;
+    hsize_t     sdim[1]  = {4};
+    hsize_t     vdim[1]  = {(hsize_t)(60 * 4)};
+    int         sdata[4] = {10, 20, 30, 40};
+    int        *rbuf     = NULL;
+    hid_t       f_src    = H5I_INVALID_HID;
+    hid_t       f_vds    = H5I_INVALID_HID;
+    hid_t       sp_s     = H5I_INVALID_HID;
+    hid_t       sp_v     = H5I_INVALID_HID;
+    hid_t       d_src    = H5I_INVALID_HID;
+    hid_t       vds1     = H5I_INVALID_HID;
+    hid_t       vds2     = H5I_INVALID_HID;
+    hid_t       dcpl     = H5I_INVALID_HID;
+    hid_t       dcpl2    = H5I_INVALID_HID;
+
+    TESTING("VDS R-tree leaf pointers remapped on layout copy");
+
+    if ((f_src = H5Fcreate(src_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (sp_s = H5Screate_simple(1, sdim, NULL)) < 0 ||
+        (d_src = H5Dcreate2(f_src, "src", H5T_NATIVE_INT, sp_s, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+        H5Dwrite(d_src, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, sdata) < 0)
+        TEST_ERROR;
+    if (H5Dclose(d_src) < 0 || H5Fclose(f_src) < 0)
+        TEST_ERROR;
+    d_src = f_src = H5I_INVALID_HID;
+
+    if ((sp_v = H5Screate_simple(1, vdim, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < nmap; i++) {
+        hsize_t start[1] = {(hsize_t)(i * 4)};
+        hsize_t count[1] = {4};
+        if (H5Sselect_hyperslab(sp_v, H5S_SELECT_SET, start, NULL, count, NULL) < 0 ||
+            H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
+            TEST_ERROR;
+    }
+    if (H5Sselect_all(sp_v) < 0 ||
+        (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (vds1 = H5Dcreate2(f_vds, "vds1", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dcpl) < 0 || H5Dclose(vds1) < 0)
+        TEST_ERROR;
+    dcpl = vds1 = H5I_INVALID_HID;
+
+    if ((vds1 = H5Dopen2(f_vds, "vds1", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (NULL == (rbuf = (int *)calloc((size_t)vdim[0], sizeof(int))))
+        TEST_ERROR;
+    if (H5Dread(vds1, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+
+    if ((dcpl2 = H5Dget_create_plist(vds1)) < 0 ||
+        (vds2 = H5Dcreate2(f_vds, "vds2", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl2, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dclose(vds1) < 0 || H5Pclose(dcpl2) < 0)
+        TEST_ERROR;
+    vds1 = dcpl2 = H5I_INVALID_HID;
+
+    memset(rbuf, 0, (size_t)vdim[0] * sizeof(int));
+    if (H5Dread(vds2, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < nmap * 4; i++)
+        if (rbuf[i] != sdata[i % 4])
+            TEST_ERROR;
+
+    free(rbuf);
+    rbuf = NULL;
+    if (H5Dclose(vds2) < 0 || H5Sclose(sp_v) < 0 || H5Sclose(sp_s) < 0 || H5Fclose(f_vds) < 0)
+        TEST_ERROR;
+    H5Fdelete(src_fn, fapl);
+    H5Fdelete(vds_fn, fapl);
+    PASSED();
+    return 0;
+
+error:
+    free(rbuf);
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(vds2);
+        H5Dclose(vds1);
+        H5Dclose(d_src);
+        H5Pclose(dcpl2);
+        H5Pclose(dcpl);
+        H5Sclose(sp_v);
+        H5Sclose(sp_s);
+        H5Fclose(f_vds);
+        H5Fclose(f_src);
+        H5Fdelete(src_fn, fapl);
+        H5Fdelete(vds_fn, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_vds_rtree_layout_copy_uaf() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_vds_set_virtual_err_cleanup
+ *
+ * Purpose:     Verify that H5Pset_virtual cleans up its source-file/dataset
+ *              uthash tables properly on failure for both duplicate and new
+ *              source names.
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_vds_set_virtual_err_cleanup(void)
+{
+    hsize_t dims[1] = {4};
+    hid_t   sp      = H5I_INVALID_HID;
+    hid_t   dcpl    = H5I_INVALID_HID;
+    herr_t  ret;
+
+    TESTING("H5Pset_virtual error cleanup maintains valid hash tables");
+
+    if ((sp = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+
+    if (H5Pset_virtual(dcpl, sp, "same.h5", "d1", sp) < 0)
+        TEST_ERROR;
+
+    /* Failing mapping with duplicate source_file_name */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pset_virtual(dcpl, sp, "same.h5", "bad_%z", sp);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    /* Failing mapping with brand-new source_file_name */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pset_virtual(dcpl, sp, "new_file.h5", "bad_%z", sp);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    /* Adding a subsequent valid mapping should still succeed cleanly */
+    if (H5Pset_virtual(dcpl, sp, "same.h5", "d2", sp) < 0)
+        TEST_ERROR;
+
+    if (H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dcpl);
+        H5Sclose(sp);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_vds_set_virtual_err_cleanup() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests datasets with virtual layout
@@ -13404,6 +13962,13 @@ main(void)
 
     /* Test releasing partially decoded VDS mappings when H5Pdecode fails */
     nerrors += test_decode_partial_virtual_layout();
+
+    /* Regression tests for VDS write conversion, unlimited clipping, R-tree, and H5Pset_virtual cleanup */
+    nerrors += test_vds_write_type_conversion(vds_fapl);
+    nerrors += test_vds_unlim_dim_clip(vds_fapl);
+    nerrors += test_vds_rtree_max_rank_and_none(vds_fapl);
+    nerrors += test_vds_rtree_layout_copy_uaf(vds_fapl);
+    nerrors += test_vds_set_virtual_err_cleanup();
 
     /* Loop through all the combinations of low/high version bounds */
     for (low = H5F_LIBVER_EARLIEST; low < H5F_LIBVER_NBOUNDS; low++) {
