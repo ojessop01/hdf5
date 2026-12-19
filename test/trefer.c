@@ -3869,6 +3869,154 @@ test_reference_perf(void)
     free(obuf);
 } /* test_reference_perf() */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_reference_equal_fname_and_maxlen
+ *
+ * Purpose:     Regression tests for:
+ *              - R-1a: H5Requal compares full region selections (not only extents)
+ *              - R-1b: H5Requal compares underlying file identity for in-memory refs
+ *              - R-2:  H5Rget_file_name returns strlen (not copy_len + 1) and
+ *                      guards buf != NULL, size == 0
+ *              - R-4:  H5Rcreate_attr rejects 65536-byte attribute names (> UINT16_MAX)
+ *-------------------------------------------------------------------------
+ */
+static void
+test_reference_equal_fname_and_maxlen(void)
+{
+    const char *f1name  = "trefer_reg_f1.h5";
+    const char *f2name  = "trefer_reg_f2.h5";
+    hid_t       f1      = H5I_INVALID_HID;
+    hid_t       f2      = H5I_INVALID_HID;
+    hid_t       s       = H5I_INVALID_HID;
+    hid_t       s1      = H5I_INVALID_HID;
+    hid_t       s2      = H5I_INVALID_HID;
+    hid_t       d       = H5I_INVALID_HID;
+    hid_t       rs      = H5I_INVALID_HID;
+    hid_t       rd      = H5I_INVALID_HID;
+    hsize_t     dims[1] = {10};
+    hsize_t     st1[1] = {0}, st2[1] = {8}, cnt[1] = {2};
+    H5R_ref_t   r1, r2, rf1, rf2, r_ext;
+    htri_t      eq;
+    ssize_t     len_null, len_trunc, len_zero;
+    char        small_buf[4] = {0};
+    char        canary[4]    = {'X', 'Y', 0, 0};
+    char       *long_name    = NULL;
+    herr_t      ret;
+
+    MESSAGE(5, ("Testing H5Requal, H5Rget_file_name, and H5R_MAX_STRING_LEN fixes\n"));
+
+    f1 = H5Fcreate(f1name, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(f1, FAIL, "H5Fcreate f1");
+    f2 = H5Fcreate(f2name, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(f2, FAIL, "H5Fcreate f2");
+
+    s = H5Screate_simple(1, dims, NULL);
+    CHECK(s, FAIL, "H5Screate_simple");
+    d = H5Dcreate2(f1, "d", H5T_NATIVE_INT, s, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(d, FAIL, "H5Dcreate2");
+
+    /* R-1a: Disjoint region selections on the same dataset must not compare equal */
+    s1 = H5Screate_simple(1, dims, NULL);
+    CHECK(s1, FAIL, "H5Screate_simple s1");
+    s2 = H5Screate_simple(1, dims, NULL);
+    CHECK(s2, FAIL, "H5Screate_simple s2");
+    ret = H5Sselect_hyperslab(s1, H5S_SELECT_SET, st1, NULL, cnt, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab s1");
+    ret = H5Sselect_hyperslab(s2, H5S_SELECT_SET, st2, NULL, cnt, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab s2");
+
+    ret = H5Rcreate_region(f1, "d", s1, H5P_DEFAULT, &r1);
+    CHECK(ret, FAIL, "H5Rcreate_region r1");
+    ret = H5Rcreate_region(f1, "d", s2, H5P_DEFAULT, &r2);
+    CHECK(ret, FAIL, "H5Rcreate_region r2");
+    eq = H5Requal(&r1, &r2);
+    VERIFY(eq, 0, "H5Requal on disjoint regions");
+    eq = H5Requal(&r1, &r1);
+    VERIFY(eq, 1, "H5Requal on identical region");
+    ret = H5Rdestroy(&r1);
+    CHECK(ret, FAIL, "H5Rdestroy r1");
+    ret = H5Rdestroy(&r2);
+    CHECK(ret, FAIL, "H5Rdestroy r2");
+
+    /* R-1b: Root group references in two distinct files must not compare equal */
+    ret = H5Rcreate_object(f1, "/", H5P_DEFAULT, &rf1);
+    CHECK(ret, FAIL, "H5Rcreate_object rf1");
+    ret = H5Rcreate_object(f2, "/", H5P_DEFAULT, &rf2);
+    CHECK(ret, FAIL, "H5Rcreate_object rf2");
+    eq = H5Requal(&rf1, &rf2);
+    VERIFY(eq, 0, "H5Requal on root group in distinct files");
+
+    /* R-4: 65536-byte attribute name must be rejected rather than truncated to 0 in UINT16ENCODE */
+    long_name = (char *)malloc(65537);
+    CHECK_PTR(long_name, "malloc long_name");
+    memset(long_name, 'b', 65536);
+    long_name[65536] = '\0';
+    H5E_BEGIN_TRY
+    {
+        ret = H5Rcreate_attr(f1, "/", long_name, H5P_DEFAULT, &r1);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Rcreate_attr with 65536-byte name");
+    if (ret >= 0)
+        H5Rdestroy(&r1);
+    free(long_name);
+
+    /* R-2: External ref H5Rget_file_name returns strlen (not copy_len + 1) and guards size == 0 */
+    rs = H5Screate(H5S_SCALAR);
+    CHECK(rs, FAIL, "H5Screate rs");
+    rd = H5Dcreate2(f2, "ext_ref", H5T_STD_REF, rs, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(rd, FAIL, "H5Dcreate2 ext_ref");
+    ret = H5Dwrite(rd, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, &rf1);
+    CHECK(ret, FAIL, "H5Dwrite ext_ref");
+
+    ret = H5Dclose(rd);
+    CHECK(ret, FAIL, "H5Dclose rd");
+    ret = H5Sclose(rs);
+    CHECK(ret, FAIL, "H5Sclose rs");
+    ret = H5Rdestroy(&rf1);
+    CHECK(ret, FAIL, "H5Rdestroy rf1");
+    ret = H5Rdestroy(&rf2);
+    CHECK(ret, FAIL, "H5Rdestroy rf2");
+    ret = H5Sclose(s1);
+    CHECK(ret, FAIL, "H5Sclose s1");
+    ret = H5Sclose(s2);
+    CHECK(ret, FAIL, "H5Sclose s2");
+    ret = H5Dclose(d);
+    CHECK(ret, FAIL, "H5Dclose d");
+    ret = H5Sclose(s);
+    CHECK(ret, FAIL, "H5Sclose s");
+    ret = H5Fclose(f1);
+    CHECK(ret, FAIL, "H5Fclose f1");
+    ret = H5Fclose(f2);
+    CHECK(ret, FAIL, "H5Fclose f2");
+
+    f2 = H5Fopen(f2name, H5F_ACC_RDONLY, H5P_DEFAULT);
+    CHECK(f2, FAIL, "H5Fopen f2");
+    rd = H5Dopen2(f2, "ext_ref", H5P_DEFAULT);
+    CHECK(rd, FAIL, "H5Dopen2 ext_ref");
+    memset(&r_ext, 0, sizeof(r_ext));
+    ret = H5Dread(rd, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, &r_ext);
+    CHECK(ret, FAIL, "H5Dread ext_ref");
+
+    len_null  = H5Rget_file_name(&r_ext, NULL, 0);
+    len_trunc = H5Rget_file_name(&r_ext, small_buf, sizeof(small_buf));
+    len_zero  = H5Rget_file_name(&r_ext, canary + 1, 0);
+    VERIFY(len_null, (ssize_t)strlen(f1name), "H5Rget_file_name(NULL, 0) length");
+    VERIFY(len_trunc, (ssize_t)strlen(f1name), "H5Rget_file_name(small_buf, 4) full length");
+    VERIFY(len_zero, (ssize_t)strlen(f1name), "H5Rget_file_name(buf, 0) length");
+    VERIFY(canary[0], 'X', "H5Rget_file_name(buf, 0) canary[-1]");
+
+    ret = H5Rdestroy(&r_ext);
+    CHECK(ret, FAIL, "H5Rdestroy r_ext");
+    ret = H5Dclose(rd);
+    CHECK(ret, FAIL, "H5Dclose rd");
+    ret = H5Fclose(f2);
+    CHECK(ret, FAIL, "H5Fclose f2");
+
+    HDremove(f1name);
+    HDremove(f2name);
+}
+
 /****************************************************************
 **
 **  test_reference(): Main H5R reference testing routine.
@@ -3882,6 +4030,8 @@ test_reference(void H5_ATTR_UNUSED *params)
 
     /* Output message about test being performed */
     MESSAGE(5, ("Testing References\n"));
+
+    test_reference_equal_fname_and_maxlen();
 
     /* Get the VFD to use */
     driver_name = h5_get_test_driver_name();
