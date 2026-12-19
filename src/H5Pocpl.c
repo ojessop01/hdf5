@@ -1323,7 +1323,7 @@ H5P__ocrt_pipeline_enc(const void *value, void **_pp, size_t *size)
                     H5MM_memcpy(*pp, pline->filter[u].name, name_len);
                     *pp += name_len;
                 } /* end else */
-            } /* end if */
+            }     /* end if */
             else
                 /* encode 0 indicating that it does not exist */
                 *(*pp)++ = (uint8_t)0;
