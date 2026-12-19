@@ -1713,12 +1713,86 @@ test_appropriate_ids(void)
     return 0;
 }
 
+static herr_t
+tid_reg_free_cb(void *p, void H5_ATTR_UNUSED **req)
+{
+    free(p);
+    return 0;
+}
+
+static herr_t
+tid_reg_stop42_cb(hid_t H5_ATTR_UNUSED id, void H5_ATTR_UNUSED *udata)
+{
+    return 42;
+}
+
+static herr_t
+tid_reg_realize_cb(void H5_ATTR_UNUSED *ctx, hid_t *actual_id)
+{
+    *actual_id = H5Tcopy(H5T_NATIVE_INT);
+    return (*actual_id >= 0) ? 0 : -1;
+}
+
+static herr_t
+tid_reg_discard_cb(void H5_ATTR_UNUSED *ctx)
+{
+    return 0;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_id_clear_iter_and_future
+ *
+ * Purpose:     Regression tests for:
+ *              - I-2: H5Iiterate preserves positive user callback return value
+ *              - I-1: H5I_clear_type clears last_id_info cache pointer (no UAF)
+ *              - I-3: H5I__iterate_cb skips H5I__unwrap on unrealized future IDs
+ *-------------------------------------------------------------------------
+ */
+static int
+test_id_clear_iter_and_future(void)
+{
+    H5I_type_t t;
+    hid_t      id, fid;
+    herr_t     ret;
+    htri_t     valid;
+
+    /* 1. I-2: H5Iiterate preserves positive callback return value */
+    t = H5Iregister_type2(0, tid_reg_free_cb);
+    CHECK(t, H5I_BADID, "H5Iregister_type2");
+    id = H5Iregister(t, malloc(8));
+    CHECK(id, H5I_INVALID_HID, "H5Iregister");
+    ret = H5Iiterate(t, tid_reg_stop42_cb, NULL);
+    VERIFY(ret, 42, "H5Iiterate positive callback return value");
+
+    /* 2. I-1: H5Iclear_type + H5garbage_collect + H5Iis_valid must not UAF last_id_info */
+    ret = H5Iclear_type(t, true);
+    CHECK(ret, FAIL, "H5Iclear_type");
+    ret = H5garbage_collect();
+    CHECK(ret, FAIL, "H5garbage_collect");
+    valid = H5Iis_valid(id);
+    VERIFY(valid, 0, "H5Iis_valid after H5Iclear_type");
+    ret = H5Idestroy_type(t);
+    CHECK(ret, FAIL, "H5Idestroy_type");
+
+    /* 3. I-3: H5Iiterate over H5I_DATATYPE with unrealized NULL future_obj must not crash */
+    fid = H5Iregister_future(H5I_DATATYPE, NULL, tid_reg_realize_cb, tid_reg_discard_cb);
+    CHECK(fid, H5I_INVALID_HID, "H5Iregister_future");
+    ret = H5Iiterate(H5I_DATATYPE, tid_reg_stop42_cb, NULL);
+    VERIFY(ret, 42, "H5Iiterate with unrealized future ID");
+    ret = H5Tclose(fid);
+    CHECK(ret, FAIL, "H5Tclose future ID");
+
+    return 0;
+}
+
 void
 test_ids(void H5_ATTR_UNUSED *params)
 {
     /* Set the random # seed */
     srand((unsigned)time(NULL));
 
+    if (test_id_clear_iter_and_future() < 0)
+        TestErrPrintf("ID clear/iterate/future regression test failed\n");
     if (basic_id_test() < 0)
         TestErrPrintf("Basic ID test failed\n");
 #ifndef H5_NO_DEPRECATED_SYMBOLS

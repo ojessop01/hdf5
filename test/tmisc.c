@@ -7135,6 +7135,86 @@ test_misc41(void)
 
 } /* end test_misc41() */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_misc_h5e_fixes
+ *
+ * Purpose:     Regression tests for H5E fixes:
+ *              - E-2: H5Epause_stack / H5Eresume_stack on H5E_DEFAULT do not
+ *                     clear the default error stack
+ *              - E-3: H5Eunregister_class respects active refcounts on messages
+ *                     referenced by live error stacks
+ *              - E-1: H5Eappend_stack onto a full 32-entry stack does not
+ *                     overflow dst_stack->entries[]
+ *-------------------------------------------------------------------------
+ */
+static void
+test_misc_h5e_fixes(void)
+{
+    hid_t   cls = H5I_INVALID_HID, msg = H5I_INVALID_HID;
+    hid_t   stk = H5I_INVALID_HID, s1 = H5I_INVALID_HID, s2 = H5I_INVALID_HID;
+    ssize_t n_before, n_after, rem;
+    herr_t  ret;
+    int     i;
+
+    /* 1. E-2: H5Epause_stack(H5E_DEFAULT) must preserve existing errors */
+    H5E_BEGIN_TRY
+    {
+        H5Fopen("/nonexistent_e2_reg_xyz.h5", H5F_ACC_RDONLY, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    n_before = H5Eget_num(H5E_DEFAULT);
+    VERIFY(n_before > 0 ? 1 : 0, 1, "H5Eget_num before pause");
+    ret = H5Epause_stack(H5E_DEFAULT);
+    CHECK(ret, FAIL, "H5Epause_stack");
+    n_after = H5Eget_num(H5E_DEFAULT);
+    ret     = H5Eresume_stack(H5E_DEFAULT);
+    CHECK(ret, FAIL, "H5Eresume_stack");
+    VERIFY(n_after, n_before, "H5Epause_stack(H5E_DEFAULT) preserves error stack");
+    ret = H5Eclear2(H5E_DEFAULT);
+    CHECK(ret, FAIL, "H5Eclear2");
+
+    /* 2. E-3: H5Eunregister_class while message is referenced on an error stack */
+    cls = H5Eregister_class("reg_e3_cls", "reg", "1.0");
+    CHECK(cls, FAIL, "H5Eregister_class");
+    msg = H5Ecreate_msg(cls, H5E_MAJOR, "reg_e3_major");
+    CHECK(msg, FAIL, "H5Ecreate_msg");
+    stk = H5Ecreate_stack();
+    CHECK(stk, FAIL, "H5Ecreate_stack");
+    ret = H5Epush2(stk, __FILE__, __func__, __LINE__, H5E_ERR_CLS_g, msg, H5E_CANTALLOC, "err");
+    CHECK(ret, FAIL, "H5Epush2");
+    ret = H5Eunregister_class(cls);
+    CHECK(ret, FAIL, "H5Eunregister_class");
+    H5E_BEGIN_TRY
+    {
+        ret = H5Eclear2(stk);
+    }
+    H5E_END_TRY
+    VERIFY(ret, SUCCEED, "H5Eclear2 after H5Eunregister_class");
+    rem = H5Eget_num(stk);
+    VERIFY(rem, 0, "H5Eget_num after H5Eclear2");
+    ret = H5Eclose_stack(stk);
+    CHECK(ret, FAIL, "H5Eclose_stack");
+
+    /* 3. E-1: H5Eappend_stack onto full 32-entry stack must not overflow entries[32] */
+    s1 = H5Ecreate_stack();
+    CHECK(s1, FAIL, "H5Ecreate_stack s1");
+    s2 = H5Ecreate_stack();
+    CHECK(s2, FAIL, "H5Ecreate_stack s2");
+    for (i = 0; i < 32; i++) {
+        ret = H5Epush2(s1, __FILE__, __func__, __LINE__, H5E_ERR_CLS_g, H5E_ARGS, H5E_BADVALUE, "e1");
+        CHECK(ret, FAIL, "H5Epush2 s1");
+    }
+    ret = H5Epush2(s2, __FILE__, __func__, __LINE__, H5E_ERR_CLS_g, H5E_ARGS, H5E_BADVALUE, "e2");
+    CHECK(ret, FAIL, "H5Epush2 s2");
+    ret = H5Eappend_stack(s1, s2, false);
+    CHECK(ret, FAIL, "H5Eappend_stack onto full stack");
+    VERIFY(H5Eget_num(s1), 32, "H5Eappend_stack capped at H5E_MAX_ENTRIES");
+    ret = H5Eclose_stack(s2);
+    CHECK(ret, FAIL, "H5Eclose_stack s2");
+    ret = H5Eclose_stack(s1);
+    CHECK(ret, FAIL, "H5Eclose_stack s1");
+}
+
 /****************************************************************
 **
 **  test_misc(): Main misc. test routine.
@@ -7147,6 +7227,8 @@ test_misc(void H5_ATTR_UNUSED *params)
 
     /* Output message about test being performed */
     MESSAGE(5, ("Testing Miscellaneous Routines\n"));
+
+    test_misc_h5e_fixes();
 
     test_misc1();  /* Test unlinking a dataset & immediately reusing name */
     test_misc2();  /* Test storing a VL-derived datatype in two different files */
