@@ -5091,7 +5091,8 @@ test_onion_rev0_rw_open_read(void)
 
     if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_onion(fapl, &info) < 0)
         TEST_ERROR;
-    if ((fid = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl)) < 0 || (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+    if ((fid = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl)) < 0 ||
+        (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
         (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
         TEST_ERROR;
     if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, w) < 0 ||
@@ -5101,7 +5102,8 @@ test_onion_rev0_rw_open_read(void)
     for (int i = 0; i < 4; i++)
         if (r[i] != w[i])
             TEST_ERROR;
-    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(bfapl) < 0)
+    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 ||
+        H5Pclose(bfapl) < 0)
         TEST_ERROR;
     did = sid = fid = fapl = bfapl = H5I_INVALID_HID;
 
@@ -5123,7 +5125,8 @@ test_onion_rev0_rw_open_read(void)
 
     if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_onion(fapl, &info) < 0)
         TEST_ERROR;
-    if ((fid = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl)) < 0 || (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+    if ((fid = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl)) < 0 ||
+        (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
         (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
         TEST_ERROR;
     memset(r, 0, sizeof(r));
