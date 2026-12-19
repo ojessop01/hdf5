@@ -1076,10 +1076,14 @@ H5S__point_get_version_enc_size(const H5S_t *space, uint32_t *version, uint8_t *
 
     FUNC_ENTER_PACKAGE
 
-    /* Get bounding box for the selection */
+    /* Use raw (un-offset) high bounds because serialization encodes raw coordinates */
     memset(bounds_end, 0, sizeof(bounds_end));
-    if (H5S__point_bounds(space, bounds_start, bounds_end) < 0)
-        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
+    if (space->extent.rank > 0) {
+        assert(space->select.sel_info.pnt_lst);
+        H5MM_memcpy(bounds_end, space->select.sel_info.pnt_lst->high_bounds,
+                    sizeof(hsize_t) * space->extent.rank);
+    }
+    (void)bounds_start;
 
     /* Determine whether number of points or high bounds exceeds (2^32 - 1) */
     if (space->select.num_elem > H5S_UINT32_MAX)
@@ -2278,7 +2282,16 @@ H5S__point_project_scalar(const H5S_t *space, hsize_t *offset)
                     "point selection of one element has more than one node!");
 
     /* Calculate offset of selection in projected buffer */
-    *offset = H5VM_array_offset(space->extent.rank, space->extent.size, node->pnt);
+    if (space->select.offset_changed) {
+        hsize_t  pnt[H5S_MAX_RANK];
+        unsigned u;
+
+        for (u = 0; u < space->extent.rank; u++)
+            pnt[u] = (hsize_t)((hssize_t)node->pnt[u] + space->select.offset[u]);
+        *offset = H5VM_array_offset(space->extent.rank, space->extent.size, pnt);
+    }
+    else
+        *offset = H5VM_array_offset(space->extent.rank, space->extent.size, node->pnt);
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
@@ -2328,7 +2341,9 @@ H5S__point_project_simple(const H5S_t *base_space, H5S_t *new_space, hsize_t *of
 
         /* Calculate offset of selection in projected buffer */
         memset(block, 0, sizeof(block));
-        H5MM_memcpy(block, base_space->select.sel_info.pnt_lst->head->pnt, sizeof(hsize_t) * rank_diff);
+        for (u = 0; u < rank_diff; u++)
+            block[u] = (hsize_t)((hssize_t)base_space->select.sel_info.pnt_lst->head->pnt[u] +
+                                 base_space->select.offset[u]);
         *offset = H5VM_array_offset(base_space->extent.rank, base_space->extent.size, block);
 
         /* Iterate through base space's point nodes, copying the point information */
