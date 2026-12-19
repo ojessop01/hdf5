@@ -6664,7 +6664,7 @@ H5S__hyper_project_scalar(const H5S_t *space, hsize_t *offset)
             assert(diminfo[u].start == space->select.sel_info.hslab->diminfo.low_bounds[u]);
 
             /* Keep the offset for later */
-            block[u] = diminfo[u].start;
+            block[u] = (hsize_t)((hssize_t)diminfo[u].start + space->select.offset[u]);
         } /* end for */
     }     /* end if */
     else {
@@ -6681,7 +6681,7 @@ H5S__hyper_project_scalar(const H5S_t *space, hsize_t *offset)
             assert(curr_dim < space->extent.rank);
 
             /* Save the location of the selection in current dimension */
-            block[curr_dim] = curr->low;
+            block[curr_dim] = (hsize_t)((hssize_t)curr->low + space->select.offset[curr_dim]);
 
             /* Advance down to next dimension */
             if (curr->down) {
@@ -6895,7 +6895,7 @@ H5S__hyper_project_simple(const H5S_t *base_space, H5S_t *new_space, hsize_t *of
             /* Compute the offset for the down-projection */
             memset(block, 0, sizeof(block));
             for (u = 0; u < (base_space->extent.rank - new_space->extent.rank); u++)
-                block[u] = opt_diminfo[u].start;
+                block[u] = (hsize_t)((hssize_t)opt_diminfo[u].start + base_space->select.offset[u]);
             *offset = H5VM_array_offset(base_space->extent.rank, base_space->extent.size, block);
 
             /* Set the correct dimensions for the base & new spaces */
@@ -6983,7 +6983,7 @@ H5S__hyper_project_simple(const H5S_t *base_space, H5S_t *new_space, hsize_t *of
             curr_dim = 0;
             while (curr && curr_dim < (base_space->extent.rank - new_space->extent.rank)) {
                 /* Save the location of the selection in current dimension */
-                block[curr_dim] = curr->low;
+                block[curr_dim] = (hsize_t)((hssize_t)curr->low + base_space->select.offset[curr_dim]);
 
                 /* Advance down to next dimension */
                 curr = curr->down->head;
