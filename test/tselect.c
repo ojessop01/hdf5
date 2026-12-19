@@ -16192,6 +16192,342 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_hyperslab_fixes():
+**      Regression tests for hyperslab encode sizing, select_adjust,
+**      rank-projected offsets, diminfo OR overlap, combine_hyperslab
+**      disjoint OR/NOTB, negative-offset flattening, unlimited AND
+**      clipping, project_intersection span copy rank, and 1D
+**      hyper_blocklist termination.
+**
+****************************************************************/
+static void
+test_select_hyperslab_fixes(void)
+{
+    herr_t ret;
+
+    /* 1. Hyperslab H5Sencode2 must size coordinates from raw un-offset high_bounds (S-17) */
+    {
+        hsize_t        dims[1]  = {(hsize_t)0x200000000ULL};
+        hsize_t        start[1] = {(hsize_t)0x100000005ULL}, count[1] = {5};
+        hssize_t       off[1]   = {-(hssize_t)0x100000000LL};
+        hsize_t        rs[1] = {0}, rstr[1] = {0}, rc[1] = {0}, rb[1] = {0};
+        size_t         nalloc = 0;
+        unsigned char *buf    = NULL;
+        hid_t          fapl, sid, dec;
+
+        fapl = H5Pcreate(H5P_FILE_ACCESS);
+        CHECK(fapl, FAIL, "H5Pcreate");
+        ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+        CHECK(ret, FAIL, "H5Pset_libver_bounds");
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Soffset_simple(sid, off);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        ret = H5Sencode2(sid, NULL, &nalloc, fapl);
+        CHECK(ret, FAIL, "H5Sencode2 size");
+        buf = (unsigned char *)malloc(nalloc);
+        CHECK_PTR(buf, "malloc");
+        ret = H5Sencode2(sid, buf, &nalloc, fapl);
+        CHECK(ret, FAIL, "H5Sencode2");
+        dec = H5Sdecode(buf);
+        CHECK(dec, FAIL, "H5Sdecode");
+        ret = H5Sget_regular_hyperslab(dec, rs, rstr, rc, rb);
+        CHECK(ret, FAIL, "H5Sget_regular_hyperslab");
+        VERIFY(rs[0], (hsize_t)0x100000005ULL,
+               "hyper encode preserves >32-bit raw start with negative offset");
+        free(buf);
+        ret = H5Sclose(dec);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Pclose(fapl);
+        CHECK(ret, FAIL, "H5Pclose");
+    }
+
+    /* 2. H5Sselect_adjust must update diminfo.app (S-15 Case 1) */
+    {
+        hsize_t  dims[1] = {20}, start[1] = {5}, count[1] = {3};
+        hssize_t adj[1] = {2};
+        hsize_t  rs[1] = {0}, rstr[1] = {0}, rc[1] = {0}, rb[1] = {0};
+        hid_t    sid;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Sselect_adjust(sid, adj);
+        CHECK(ret, FAIL, "H5Sselect_adjust");
+        ret = H5Sget_regular_hyperslab(sid, rs, rstr, rc, rb);
+        CHECK(ret, FAIL, "H5Sget_regular_hyperslab");
+        VERIFY(rs[0], (hsize_t)3, "H5Sselect_adjust updates diminfo.app start");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 3. Rank-projected hyperslab I/O with positive offset (S-4 Case 1) */
+    {
+        hsize_t  fdim[1] = {10}, mdims[2] = {4, 10}, start[2] = {0, 0}, count[2] = {1, 10};
+        hssize_t off[2] = {2, 0};
+        int      wdata[10], mem[4][10];
+        hid_t    fapl, fid, fsp, did, msp;
+
+        for (int i = 0; i < 10; i++)
+            wdata[i] = 100 + i;
+        memset(mem, 0, sizeof(mem));
+        fapl = H5Pcreate(H5P_FILE_ACCESS);
+        CHECK(fapl, FAIL, "H5Pcreate");
+        ret = H5Pset_fapl_core(fapl, (size_t)4096, false);
+        CHECK(ret, FAIL, "H5Pset_fapl_core");
+        fid = H5Fcreate("tselect_hyper_proj_off.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+        CHECK(fid, FAIL, "H5Fcreate");
+        fsp = H5Screate_simple(1, fdim, NULL);
+        CHECK(fsp, FAIL, "H5Screate_simple");
+        did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, fsp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(did, FAIL, "H5Dcreate2");
+        ret = H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata);
+        CHECK(ret, FAIL, "H5Dwrite");
+        msp = H5Screate_simple(2, mdims, NULL);
+        CHECK(msp, FAIL, "H5Screate_simple 2D");
+        ret = H5Sselect_hyperslab(msp, H5S_SELECT_SET, start, NULL, count, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Soffset_simple(msp, off);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        ret = H5Dread(did, H5T_NATIVE_INT, msp, H5S_ALL, H5P_DEFAULT, mem);
+        CHECK(ret, FAIL, "H5Dread rank-projected hyper + offset");
+        VERIFY(mem[0][0], 0, "rank-projected hyper read must not write row 0");
+        VERIFY(mem[2][0], 100, "rank-projected hyper read row 2 elem 0");
+        ret = H5Sclose(msp);
+        CHECK(ret, FAIL, "H5Sclose");
+
+        /* Also negative offset into heap buffer (S-4 Case 2) */
+        {
+            hsize_t  ns[2] = {5, 0};
+            hssize_t no[2] = {-3, 0};
+            int     *hmem  = (int *)calloc((size_t)(4 * 10), sizeof(int));
+
+            CHECK_PTR(hmem, "calloc");
+            msp = H5Screate_simple(2, mdims, NULL);
+            CHECK(msp, FAIL, "H5Screate_simple 2D neg");
+            ret = H5Sselect_hyperslab(msp, H5S_SELECT_SET, ns, NULL, count, NULL);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab neg");
+            ret = H5Soffset_simple(msp, no);
+            CHECK(ret, FAIL, "H5Soffset_simple neg");
+            ret = H5Dread(did, H5T_NATIVE_INT, msp, H5S_ALL, H5P_DEFAULT, hmem);
+            CHECK(ret, FAIL, "H5Dread rank-projected hyper neg offset");
+            VERIFY(hmem[2 * 10], 100, "rank-projected hyper neg offset row 2");
+            free(hmem);
+            ret = H5Sclose(msp);
+            CHECK(ret, FAIL, "H5Sclose");
+        }
+
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        ret = H5Sclose(fsp);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Fclose(fid);
+        CHECK(ret, FAIL, "H5Fclose");
+        ret = H5Pclose(fapl);
+        CHECK(ret, FAIL, "H5Pclose");
+    }
+
+    /* 4. OR regular hyperslab full overlap must preserve longer count (S-2) */
+    {
+        hsize_t  dims[1] = {20};
+        hsize_t  s1[1] = {0}, st1[1] = {1}, c1[1] = {1}, b1[1] = {2};
+        hsize_t  s2[1] = {0}, st2[1] = {4}, c2[1] = {5}, b2[1] = {2};
+        hsize_t  lo[1] = {0}, hi[1] = {0};
+        hssize_t nblk;
+        hid_t    sid;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, s1, st1, c1, b1);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab SET");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_OR, s2, st2, c2, b2);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab OR");
+        nblk = H5Sget_select_hyper_nblocks(sid);
+        VERIFY(nblk, 5, "OR overlapping diminfo nblocks");
+        ret = H5Sget_select_bounds(sid, lo, hi);
+        CHECK(ret, FAIL, "H5Sget_select_bounds");
+        VERIFY(hi[0], (hsize_t)17, "OR overlapping diminfo high bound");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 5. H5Scombine_hyperslab on disjoint regular hyperslabs (NOTB & OR, S-3) */
+    {
+        hsize_t  dims[1] = {20};
+        hsize_t  s1[1] = {0}, c1[1] = {1}, b1[1] = {4};
+        hsize_t  s2[1] = {10}, c2[1] = {1}, b2[1] = {2};
+        hsize_t  off[8];
+        size_t   len[8], nseq = 0, nelmts = 0;
+        hssize_t n_notb, n_or;
+        hid_t    sid, r_notb, r_or, it;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, s1, NULL, c1, b1);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+        r_notb = H5Scombine_hyperslab(sid, H5S_SELECT_NOTB, s2, NULL, c2, b2);
+        CHECK(r_notb, FAIL, "H5Scombine_hyperslab NOTB");
+        n_notb = H5Sget_select_npoints(r_notb);
+        VERIFY(n_notb, 4, "H5Scombine_hyperslab disjoint NOTB npoints");
+        ret = H5Sclose(r_notb);
+        CHECK(ret, FAIL, "H5Sclose");
+
+        r_or = H5Scombine_hyperslab(sid, H5S_SELECT_OR, s2, NULL, c2, b2);
+        CHECK(r_or, FAIL, "H5Scombine_hyperslab OR");
+        n_or = H5Sget_select_hyper_nblocks(r_or);
+        VERIFY(n_or, 2, "H5Scombine_hyperslab disjoint OR nblocks");
+        it = H5Ssel_iter_create(r_or, sizeof(int), 0);
+        CHECK(it, FAIL, "H5Ssel_iter_create");
+        ret = H5Ssel_iter_get_seq_list(it, (size_t)8, (size_t)8, &nseq, &nelmts, off, len);
+        CHECK(ret, FAIL, "H5Ssel_iter_get_seq_list");
+        VERIFY(nseq, (size_t)2, "H5Scombine_hyperslab disjoint OR nseq");
+        VERIFY(nelmts, (size_t)6, "H5Scombine_hyperslab disjoint OR nelmts");
+        ret = H5Ssel_iter_close(it);
+        CHECK(ret, FAIL, "H5Ssel_iter_close");
+        ret = H5Sclose(r_or);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 6. H5S__hyper_iter_init flattening with negative offset (S-11) */
+    {
+        hsize_t  dims[2] = {4, 10}, start[2] = {0, 5}, count[2] = {1, 1}, block[2] = {2, 10};
+        hssize_t off[2] = {0, -5};
+        hid_t    sid, it;
+
+        sid = H5Screate_simple(2, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, block);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Soffset_simple(sid, off);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        it = H5Ssel_iter_create(sid, sizeof(int), 0);
+        CHECK(it, FAIL, "H5Ssel_iter_create negative-offset flattened");
+        ret = H5Ssel_iter_close(it);
+        CHECK(ret, FAIL, "H5Ssel_iter_close");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 7. Unlimited hyperslab AND with NULL stride/block (S-10) */
+    {
+        hsize_t  dims[1] = {10}, maxdims[1] = {H5S_UNLIMITED};
+        hsize_t  s1[1] = {0}, c1[1] = {5};
+        hsize_t  s2[1] = {2}, c2[1] = {H5S_UNLIMITED};
+        hsize_t  lo[1] = {0}, hi[1] = {0};
+        hssize_t npts;
+        hid_t    sid;
+
+        sid = H5Screate_simple(1, dims, maxdims);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, s1, NULL, c1, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab SET");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_AND, s2, NULL, c2, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab unlimited AND");
+        npts = H5Sget_select_npoints(sid);
+        VERIFY(npts, 3, "unlimited AND npoints");
+        ret = H5Sget_select_bounds(sid, lo, hi);
+        CHECK(ret, FAIL, "H5Sget_select_bounds");
+        VERIFY(lo[0], (hsize_t)2, "unlimited AND low bound");
+        VERIFY(hi[0], (hsize_t)4, "unlimited AND high bound");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 8. H5Sselect_adjust rejects adjustment moving raw coords below zero (S-15 Case 2) */
+    {
+        hsize_t  dims[1] = {20}, start[1] = {2}, count[1] = {3};
+        hssize_t off[1] = {5}, adj[1] = {4};
+        hid_t    sid;
+
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Soffset_simple(sid, off);
+        CHECK(ret, FAIL, "H5Soffset_simple");
+        H5E_BEGIN_TRY
+        {
+            ret = H5Sselect_adjust(sid, adj);
+        }
+        H5E_END_TRY
+        VERIFY(ret, FAIL, "H5Sselect_adjust rejects underflowing raw start");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 9. H5Sselect_project_intersection on 2D irregular dst must not heap over-read (S-6) */
+    {
+        hsize_t dims[2] = {6, 6};
+        hsize_t s1[2] = {0, 0}, c1[2] = {2, 2};
+        hsize_t s2[2] = {0, 3}, c2[2] = {2, 2};
+        hsize_t s3[2] = {2, 0}, c3[2] = {1, 2};
+        hsize_t ss[2] = {0, 0}, sc[2] = {2, 5};
+        hsize_t is[2] = {0, 0}, ic[2] = {2, 4};
+        hid_t   dst, src, sis, proj;
+
+        dst = H5Screate_simple(2, dims, NULL);
+        CHECK(dst, FAIL, "H5Screate_simple dst");
+        ret = H5Sselect_hyperslab(dst, H5S_SELECT_SET, s1, NULL, c1, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab dst 1");
+        ret = H5Sselect_hyperslab(dst, H5S_SELECT_OR, s2, NULL, c2, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab dst 2");
+        ret = H5Sselect_hyperslab(dst, H5S_SELECT_OR, s3, NULL, c3, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab dst 3");
+
+        src = H5Screate_simple(2, dims, NULL);
+        CHECK(src, FAIL, "H5Screate_simple src");
+        ret = H5Sselect_hyperslab(src, H5S_SELECT_SET, ss, NULL, sc, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab src");
+
+        sis = H5Screate_simple(2, dims, NULL);
+        CHECK(sis, FAIL, "H5Screate_simple sis");
+        ret = H5Sselect_hyperslab(sis, H5S_SELECT_SET, is, NULL, ic, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab sis");
+
+        proj = H5Sselect_project_intersection(src, dst, sis);
+        CHECK(proj, FAIL, "H5Sselect_project_intersection 2D irregular dst");
+        ret = H5Sclose(proj);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sis);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(src);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(dst);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    /* 10. 1D H5Sget_select_hyper_blocklist with numblocks > total blocks must terminate (S-12) */
+    {
+        hsize_t dims[1] = {20}, start[1] = {0}, stride[1] = {4}, count[1] = {3}, block[1] = {2};
+        hsize_t buf[20];
+        hid_t   sid;
+
+        memset(buf, 0, sizeof(buf));
+        sid = H5Screate_simple(1, dims, NULL);
+        CHECK(sid, FAIL, "H5Screate_simple");
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, stride, count, block);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Sget_select_hyper_blocklist(sid, (hsize_t)0, (hsize_t)10, buf);
+        CHECK(ret, FAIL, "H5Sget_select_hyper_blocklist 1D > total");
+        VERIFY(buf[0], (hsize_t)0, "1D blocklist block 0 start");
+        VERIFY(buf[1], (hsize_t)1, "1D blocklist block 0 end");
+        VERIFY(buf[4], (hsize_t)8, "1D blocklist block 2 start");
+        VERIFY(buf[5], (hsize_t)9, "1D blocklist block 2 end");
+        ret = H5Sclose(sid);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+} /* test_select_hyperslab_fixes() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16210,6 +16546,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Output message about test being performed */
     MESSAGE(5, ("Testing Selections\n"));
+
+    /* Regression tests for hyperslab selection fixes */
+    test_select_hyperslab_fixes();
 
     /* Get the VFD to use */
     driver_name = h5_get_test_driver_name();
