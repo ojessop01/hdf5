@@ -1797,6 +1797,258 @@ error:
     return 1;
 } /* end test_copy_option */
 
+static int
+test_chunk_copy_cb_shrunk_buf(hid_t fapl)
+{
+    const char *fn1       = "objcopy_chk_shrunk_src.h5";
+    const char *fn2       = "objcopy_chk_shrunk_dst.h5";
+    hsize_t     dims[1]   = {512};
+    hsize_t     cdims[1]  = {256};
+    hsize_t     mdim[1]   = {1};
+    hsize_t     count1[1] = {1};
+    hsize_t     start0[1] = {0};
+    hsize_t     start1[1] = {256};
+    int32_t     data[512];
+    int32_t     val  = 0;
+    hid_t       f1   = H5I_INVALID_HID;
+    hid_t       f2   = H5I_INVALID_HID;
+    hid_t       sp   = H5I_INVALID_HID;
+    hid_t       msp  = H5I_INVALID_HID;
+    hid_t       dcpl = H5I_INVALID_HID;
+    hid_t       d1   = H5I_INVALID_HID;
+
+    TESTING("H5Ocopy of open filtered chunked dataset does not overflow shrunk buffer");
+
+    for (int i = 0; i < 512; i++)
+        data[i] = 42;
+
+    if ((f1 = H5Fcreate(fn1, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sp = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 ||
+        H5Pset_scaleoffset(dcpl, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT) < 0)
+        TEST_ERROR;
+    if ((d1 = H5Dcreate2(f1, "d", H5T_STD_I32LE, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(d1, H5T_NATIVE_INT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, data) < 0 || H5Dclose(d1) < 0)
+        TEST_ERROR;
+    d1 = H5I_INVALID_HID;
+
+    if ((d1 = H5Dopen2(f1, "d", H5P_DEFAULT)) < 0 || (msp = H5Screate_simple(1, mdim, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, start0, NULL, count1, NULL) < 0 ||
+        H5Dread(d1, H5T_NATIVE_INT32, msp, sp, H5P_DEFAULT, &val) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, start1, NULL, count1, NULL) < 0 ||
+        H5Dread(d1, H5T_NATIVE_INT32, msp, sp, H5P_DEFAULT, &val) < 0)
+        TEST_ERROR;
+
+    if ((f2 = H5Fcreate(fn2, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if (H5Ocopy(f1, "d", f2, "d_copy", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    if (H5Fclose(f2) < 0 || H5Sclose(msp) < 0 || H5Dclose(d1) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0 ||
+        H5Fclose(f1) < 0)
+        TEST_ERROR;
+    H5Fdelete(fn1, fapl);
+    H5Fdelete(fn2, fapl);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Fclose(f2);
+        H5Sclose(msp);
+        H5Dclose(d1);
+        H5Pclose(dcpl);
+        H5Sclose(sp);
+        H5Fclose(f1);
+        H5Fdelete(fn1, fapl);
+        H5Fdelete(fn2, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_contig_copy_dirty_sieve(hid_t fapl)
+{
+    const char *fn1       = "objcopy_sieve_src.h5";
+    const char *fn2       = "objcopy_sieve_dst.h5";
+    hsize_t     dims[1]   = {32768};
+    hsize_t     start[1]  = {100};
+    hsize_t     stride[1] = {2};
+    hsize_t     count[1]  = {5};
+    hsize_t     block[1]  = {1};
+    hsize_t     mdim[1]   = {5};
+    int         fill      = 0;
+    int         wvals[5]  = {111, 222, 333, 444, 555};
+    int         rvals[5]  = {0};
+    hid_t       f1        = H5I_INVALID_HID;
+    hid_t       f2        = H5I_INVALID_HID;
+    hid_t       sp        = H5I_INVALID_HID;
+    hid_t       msp       = H5I_INVALID_HID;
+    hid_t       dcpl      = H5I_INVALID_HID;
+    hid_t       d1        = H5I_INVALID_HID;
+    hid_t       d2        = H5I_INVALID_HID;
+
+    TESTING("H5Ocopy of open contiguous dataset flushes dirty sieve buffer");
+
+    if ((f1 = H5Fcreate(fn1, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (f2 = H5Fcreate(fn2, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sp = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_fill_value(dcpl, H5T_NATIVE_INT, &fill) < 0 || H5Pset_fill_time(dcpl, H5D_FILL_TIME_ALLOC) < 0)
+        TEST_ERROR;
+    if ((d1 = H5Dcreate2(f1, "dset", H5T_NATIVE_INT, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, start, stride, count, block) < 0 ||
+        (msp = H5Screate_simple(1, mdim, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(d1, H5T_NATIVE_INT, msp, sp, H5P_DEFAULT, wvals) < 0)
+        TEST_ERROR;
+
+    if (H5Ocopy(f1, "dset", f2, "dset_copy", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if ((d2 = H5Dopen2(f2, "dset_copy", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dread(d2, H5T_NATIVE_INT, msp, sp, H5P_DEFAULT, rvals) < 0)
+        TEST_ERROR;
+    if (memcmp(wvals, rvals, sizeof(wvals)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(d2) < 0 || H5Dclose(d1) < 0 || H5Sclose(msp) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0 ||
+        H5Fclose(f2) < 0 || H5Fclose(f1) < 0)
+        TEST_ERROR;
+    H5Fdelete(fn1, fapl);
+    H5Fdelete(fn2, fapl);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(d2);
+        H5Dclose(d1);
+        H5Sclose(msp);
+        H5Pclose(dcpl);
+        H5Sclose(sp);
+        H5Fclose(f2);
+        H5Fclose(f1);
+        H5Fdelete(fn1, fapl);
+        H5Fdelete(fn2, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_contig_copy_large_reg_ref(hid_t fapl)
+{
+    const char      *fn1      = "objcopy_large_regref_src.h5";
+    const char      *fn2      = "objcopy_large_regref_dst.h5";
+    hsize_t          tdim[1]  = {4};
+    hsize_t          start[1] = {1};
+    hsize_t          count[1] = {2};
+    hsize_t          n        = 90000; /* 90000 * 12B = 1.08 MB > 1 MiB temp buf */
+    int              tdata[4] = {10, 20, 30, 40};
+    hdset_reg_ref_t  ref;
+    hdset_reg_ref_t *refs   = NULL;
+    hdset_reg_ref_t *rrefs  = NULL;
+    hid_t            f1     = H5I_INVALID_HID;
+    hid_t            f2     = H5I_INVALID_HID;
+    hid_t            tsp    = H5I_INVALID_HID;
+    hid_t            td     = H5I_INVALID_HID;
+    hid_t            rsp    = H5I_INVALID_HID;
+    hid_t            rd     = H5I_INVALID_HID;
+    hid_t            ocpypl = H5I_INVALID_HID;
+    hid_t            reg_sp = H5I_INVALID_HID;
+
+    TESTING("H5Ocopy expand-ref on >1 MiB contiguous region-reference dataset");
+
+    if ((f1 = H5Fcreate(fn1, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((tsp = H5Screate_simple(1, tdim, NULL)) < 0)
+        TEST_ERROR;
+    if ((td = H5Dcreate2(f1, "target", H5T_NATIVE_INT, tsp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(td, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, tdata) < 0 || H5Dclose(td) < 0)
+        TEST_ERROR;
+    td = H5I_INVALID_HID;
+
+    if (H5Sselect_hyperslab(tsp, H5S_SELECT_SET, start, NULL, count, NULL) < 0)
+        TEST_ERROR;
+    if (H5Rcreate(&ref, f1, "target", H5R_DATASET_REGION, tsp) < 0 || H5Sclose(tsp) < 0)
+        TEST_ERROR;
+    tsp = H5I_INVALID_HID;
+
+    if (NULL == (refs = (hdset_reg_ref_t *)malloc(n * sizeof(hdset_reg_ref_t))))
+        TEST_ERROR;
+    for (hsize_t i = 0; i < n; i++)
+        refs[i] = ref;
+    if ((rsp = H5Screate_simple(1, &n, NULL)) < 0 ||
+        (rd = H5Dcreate2(f1, "refs", H5T_STD_REF_DSETREG, rsp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(rd, H5T_STD_REF_DSETREG, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs) < 0 || H5Dclose(rd) < 0 ||
+        H5Sclose(rsp) < 0)
+        TEST_ERROR;
+    rd = rsp = H5I_INVALID_HID;
+
+    if ((f2 = H5Fcreate(fn2, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (ocpypl = H5Pcreate(H5P_OBJECT_COPY)) < 0 ||
+        H5Pset_copy_object(ocpypl, H5O_COPY_EXPAND_REFERENCE_FLAG) < 0)
+        TEST_ERROR;
+    if (H5Ocopy(f1, "refs", f2, "refs", ocpypl, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    if ((rd = H5Dopen2(f2, "refs", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (NULL == (rrefs = (hdset_reg_ref_t *)calloc(n, sizeof(hdset_reg_ref_t))))
+        TEST_ERROR;
+    if (H5Dread(rd, H5T_STD_REF_DSETREG, H5S_ALL, H5S_ALL, H5P_DEFAULT, rrefs) < 0)
+        TEST_ERROR;
+    if ((reg_sp = H5Rget_region(f2, H5R_DATASET_REGION, &rrefs[n - 1])) < 0)
+        TEST_ERROR;
+    if (H5Sget_select_npoints(reg_sp) != 2)
+        TEST_ERROR;
+
+    free(rrefs);
+    free(refs);
+    if (H5Sclose(reg_sp) < 0 || H5Dclose(rd) < 0 || H5Pclose(ocpypl) < 0 || H5Fclose(f2) < 0 ||
+        H5Fclose(f1) < 0)
+        TEST_ERROR;
+    H5Fdelete(fn1, fapl);
+    H5Fdelete(fn2, fapl);
+
+    PASSED();
+    return 0;
+
+error:
+    free(rrefs);
+    free(refs);
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(reg_sp);
+        H5Pclose(ocpypl);
+        H5Dclose(rd);
+        H5Sclose(rsp);
+        H5Dclose(td);
+        H5Sclose(tsp);
+        H5Fclose(f2);
+        H5Fclose(f1);
+        H5Fdelete(fn1, fapl);
+        H5Fdelete(fn2, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -1922,6 +2174,10 @@ main(void)
 
     /* Verify symbol table messages are cached */
     nerrors += (h5_verify_cached_stabs(FILENAME, fapl) < 0 ? 1 : 0);
+
+    nerrors += test_contig_copy_dirty_sieve(fapl);
+    nerrors += test_contig_copy_large_reg_ref(fapl);
+    nerrors += test_chunk_copy_cb_shrunk_buf(fapl);
 
     /* Results */
     if (nerrors) {

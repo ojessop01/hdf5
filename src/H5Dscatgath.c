@@ -836,19 +836,23 @@ H5D__scatgath_read_select(H5D_io_info_t *io_info)
     assert(io_info->rbufs || io_info->pieces_added == 0);
 
     /* Allocate list of buffers (within the tconv buf) */
-    if (NULL == (tmp_bufs = H5MM_malloc(io_info->pieces_added * sizeof(void *))))
-        HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL, "memory allocation failed for temporary buffer list");
+    if (io_info->pieces_added > 0) {
+        if (NULL == (tmp_bufs = H5MM_malloc(io_info->pieces_added * sizeof(void *))))
+            HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
+                        "memory allocation failed for temporary buffer list");
 
-    /* Allocate the iterator */
-    if (NULL == (mem_iter = H5FL_MALLOC(H5S_sel_iter_t)))
-        HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "can't allocate memory iterator");
+        /* Allocate the iterator */
+        if (NULL == (mem_iter = H5FL_MALLOC(H5S_sel_iter_t)))
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "can't allocate memory iterator");
 
-    /* Allocate list of block memory spaces */
-    /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at 0
-     */
-    if (NULL == (tmp_mem_spaces = H5MM_malloc(io_info->pieces_added * sizeof(H5S_t *))))
-        HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
-                    "memory allocation failed for temporary memory space list");
+        /* Allocate list of block memory spaces */
+        /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at
+         * 0
+         */
+        if (NULL == (tmp_mem_spaces = H5MM_malloc(io_info->pieces_added * sizeof(H5S_t *))))
+            HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
+                        "memory allocation failed for temporary memory space list");
+    }
 
     /* Build read operation to tconv buffer */
     for (i = 0; i < io_info->pieces_added; i++) {
@@ -1072,19 +1076,23 @@ H5D__scatgath_write_select(H5D_io_info_t *io_info)
     assert(io_info->wbufs || io_info->pieces_added == 0);
 
     /* Allocate list of buffers (within the tconv buf) */
-    if (NULL == (write_bufs = (const void **)H5MM_malloc(io_info->pieces_added * sizeof(const void *))))
-        HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL, "memory allocation failed for temporary buffer list");
+    if (io_info->pieces_added > 0) {
+        if (NULL == (write_bufs = (const void **)H5MM_malloc(io_info->pieces_added * sizeof(const void *))))
+            HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
+                        "memory allocation failed for temporary buffer list");
 
-    /* Allocate the iterator */
-    if (NULL == (mem_iter = H5FL_MALLOC(H5S_sel_iter_t)))
-        HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "can't allocate memory iterator");
+        /* Allocate the iterator */
+        if (NULL == (mem_iter = H5FL_MALLOC(H5S_sel_iter_t)))
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "can't allocate memory iterator");
 
-    /* Allocate list of block memory spaces */
-    /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at 0
-     */
-    if (NULL == (write_mem_spaces = H5MM_malloc(io_info->pieces_added * sizeof(H5S_t *))))
-        HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
-                    "memory allocation failed for temporary memory space list");
+        /* Allocate list of block memory spaces */
+        /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at
+         * 0
+         */
+        if (NULL == (write_mem_spaces = H5MM_malloc(io_info->pieces_added * sizeof(H5S_t *))))
+            HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
+                        "memory allocation failed for temporary memory space list");
+    }
 
     /* Build operations to read data to background buffer and to write data */
     for (i = 0; i < io_info->pieces_added; i++) {

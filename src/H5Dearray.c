@@ -92,9 +92,11 @@ typedef struct H5D_earray_ctx_t {
 typedef struct H5D_earray_it_ud_t {
     H5D_chunk_common_ud_t common;    /* Common info for Fixed Array user data (must be first) */
     H5D_chunk_rec_t       chunk_rec; /* Generic chunk record for callback */
-    bool                  filtered;  /* Whether the chunks are filtered */
-    H5D_chunk_cb_func_t   cb;        /* Chunk callback routine */
-    void                 *udata;     /* User data for chunk callback routine */
+    hsize_t             swizzled_scaled[H5O_LAYOUT_NDIMS]; /* Swizzled scaled coordinates of current chunk */
+    hsize_t             swizzled_max_chunks[H5O_LAYOUT_NDIMS]; /* Swizzled max # of chunks per dimension */
+    bool                filtered;                              /* Whether the chunks are filtered */
+    H5D_chunk_cb_func_t cb;                                    /* Chunk callback routine */
+    void               *udata;                                 /* User data for chunk callback routine */
 } H5D_earray_it_ud_t;
 
 /* Native extensible array element for chunks w/filters */
@@ -1331,22 +1333,40 @@ H5D__earray_idx_iterate_cb(hsize_t H5_ATTR_UNUSED idx, const void *_elmt, void *
         udata->chunk_rec.chunk_addr = *(const haddr_t *)_elmt;
 
     /* Make "generic chunk" callback */
-    if (H5_addr_defined(udata->chunk_rec.chunk_addr))
-        if ((ret_value = (udata->cb)(&udata->chunk_rec, udata->udata)) < 0)
-            HERROR(H5E_DATASET, H5E_CALLBACK, "failure in generic chunk iterator callback");
-
-    /* Update coordinates of chunk in dataset */
     ndims = udata->common.layout->ndims - 1;
     assert(ndims > 0);
+    if (H5_addr_defined(udata->chunk_rec.chunk_addr)) {
+        unsigned unlim_dim = udata->common.layout->u.earray.unlim_dim;
+
+        /* Unswizzle scaled coordinates from EA index order back to dataset order */
+        if (unlim_dim > 0) {
+            hsize_t unlim_coord = udata->swizzled_scaled[0];
+
+            H5MM_memcpy(udata->chunk_rec.scaled, &udata->swizzled_scaled[1],
+                        unlim_dim * sizeof(udata->chunk_rec.scaled[0]));
+            udata->chunk_rec.scaled[unlim_dim] = unlim_coord;
+            if (unlim_dim + 1 < ndims)
+                H5MM_memcpy(&udata->chunk_rec.scaled[unlim_dim + 1], &udata->swizzled_scaled[unlim_dim + 1],
+                            (ndims - 1 - unlim_dim) * sizeof(udata->chunk_rec.scaled[0]));
+        }
+        else
+            H5MM_memcpy(udata->chunk_rec.scaled, udata->swizzled_scaled,
+                        ndims * sizeof(udata->chunk_rec.scaled[0]));
+
+        if ((ret_value = (udata->cb)(&udata->chunk_rec, udata->udata)) < 0)
+            HERROR(H5E_DATASET, H5E_CALLBACK, "failure in generic chunk iterator callback");
+    }
+
+    /* Update swizzled coordinates of chunk in dataset */
     curr_dim = (int)(ndims - 1);
     while (curr_dim >= 0) {
         /* Increment coordinate in current dimension */
-        udata->chunk_rec.scaled[curr_dim]++;
+        udata->swizzled_scaled[curr_dim]++;
 
         /* Check if we went off the end of the current dimension */
-        if (udata->chunk_rec.scaled[curr_dim] >= udata->common.layout->max_chunks[curr_dim]) {
+        if (udata->swizzled_scaled[curr_dim] >= udata->swizzled_max_chunks[curr_dim]) {
             /* Reset coordinate & move to next faster dimension */
-            udata->chunk_rec.scaled[curr_dim] = 0;
+            udata->swizzled_scaled[curr_dim] = 0;
             curr_dim--;
         } /* end if */
         else
@@ -1408,6 +1428,9 @@ H5D__earray_idx_iterate(const H5D_chk_idx_info_t *idx_info, H5D_chunk_cb_func_t 
         udata.common.layout  = &idx_info->layout->u.chunk;
         udata.common.storage = &idx_info->layout->storage.u.chunk;
         memset(&udata.chunk_rec, 0, sizeof(udata.chunk_rec));
+        H5MM_memcpy(udata.swizzled_max_chunks, idx_info->layout->u.chunk.max_chunks,
+                    (idx_info->layout->u.chunk.ndims - 1) * sizeof(udata.swizzled_max_chunks[0]));
+        H5VM_swizzle_coords(hsize_t, udata.swizzled_max_chunks, idx_info->layout->u.chunk.u.earray.unlim_dim);
         udata.filtered = (idx_info->pline->nused > 0);
         if (!udata.filtered) {
             udata.chunk_rec.nbytes      = idx_info->layout->u.chunk.size;
