@@ -10284,14 +10284,25 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
              */
             H5S__hyper_get_clip_diminfo(start[unlim_dim], opt_stride[unlim_dim], &tmp_count, &tmp_block,
                                         bounds_end[unlim_dim] + (hsize_t)1);
-            assert((tmp_count == 1) || (opt_count != H5S_hyper_ones_g));
-            assert((tmp_block == 1) || (opt_block != H5S_hyper_ones_g));
+            if (0 == tmp_count || 0 == tmp_block) {
+                /* Clipped unlimited slab is empty */
+                if (op == H5S_SELECT_AND)
+                    if (H5S_select_none(space) < 0)
+                        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
+                HGOTO_DONE(SUCCEED);
+            }
             if (opt_count != H5S_hyper_ones_g) {
-                assert(opt_count == int_count);
+                if (opt_count != int_count) {
+                    H5MM_memcpy(int_count, opt_count, space->extent.rank * sizeof(hsize_t));
+                    opt_count = int_count;
+                }
                 int_count[unlim_dim] = tmp_count;
             } /* end if */
             if (opt_block != H5S_hyper_ones_g) {
-                assert(opt_block == int_block);
+                if (opt_block != int_block) {
+                    H5MM_memcpy(int_block, opt_block, space->extent.rank * sizeof(hsize_t));
+                    opt_block = int_block;
+                }
                 int_block[unlim_dim] = tmp_block;
             } /* end if */
         }     /* end if */
