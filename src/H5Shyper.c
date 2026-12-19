@@ -8953,10 +8953,14 @@ H5S__hyper_update_diminfo(H5S_t *space, H5S_seloper_t op, const H5S_hyper_dim_t 
                             break;
                         } /* end if */
 
-                    /* Set count for combined selection */
-                    tmp_diminfo[curr_dim].count =
-                        ((high_start - tmp_diminfo[curr_dim].start) / tmp_diminfo[curr_dim].stride) +
-                        high_count;
+                    /* Set count for combined selection (preserve longer slab on full overlap) */
+                    {
+                        hsize_t merged_count =
+                            ((high_start - tmp_diminfo[curr_dim].start) / tmp_diminfo[curr_dim].stride) +
+                            high_count;
+                        if (merged_count > tmp_diminfo[curr_dim].count)
+                            tmp_diminfo[curr_dim].count = merged_count;
+                    }
                 } /* end else */
 
                 /* Indicate that we found a nonidentical dim */
