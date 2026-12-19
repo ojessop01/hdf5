@@ -538,7 +538,7 @@ test_select_point(hid_t xfer_plist)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 13;
+    coord1[4][2] = 12;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -598,7 +598,7 @@ test_select_point(hid_t xfer_plist)
     coord1[8][2] = 5;
     coord1[9][0] = 0;
     coord1[9][1] = 6;
-    coord1[9][2] = 13;
+    coord1[9][2] = 12;
     ret = H5Sselect_elements(sid1, H5S_SELECT_APPEND, (size_t)POINT1_NPOINTS, (const hsize_t *)coord1);
     CHECK(ret, FAIL, "H5Sselect_elements");
 
@@ -1141,7 +1141,7 @@ test_select_combo(void)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 13;
+    coord1[4][2] = 12;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -3887,7 +3887,7 @@ test_select_point_copy(void)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 13;
+    coord1[4][2] = 12;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -4441,7 +4441,7 @@ test_select_point_offset(void)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 12;
+    coord1[4][2] = 11;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
