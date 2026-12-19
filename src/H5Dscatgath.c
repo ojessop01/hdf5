@@ -846,7 +846,8 @@ H5D__scatgath_read_select(H5D_io_info_t *io_info)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "can't allocate memory iterator");
 
         /* Allocate list of block memory spaces */
-        /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at 0
+        /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at
+         * 0
          */
         if (NULL == (tmp_mem_spaces = H5MM_malloc(io_info->pieces_added * sizeof(H5S_t *))))
             HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,
@@ -1085,7 +1086,8 @@ H5D__scatgath_write_select(H5D_io_info_t *io_info)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "can't allocate memory iterator");
 
         /* Allocate list of block memory spaces */
-        /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at 0
+        /*!FIXME delay doing this until we find the first mem space that is non-contiguous or doesn't start at
+         * 0
          */
         if (NULL == (write_mem_spaces = H5MM_malloc(io_info->pieces_added * sizeof(H5S_t *))))
             HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL,

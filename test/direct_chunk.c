@@ -3025,14 +3025,14 @@ test_direct_chunk_oob_offset(void)
     hsize_t     oob_off[1] = {8};
     uint32_t    victim_init[8];
     uint32_t    victim_read[8];
-    uint32_t    evil[4]    = {0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU};
-    hid_t       fapl       = H5I_INVALID_HID;
-    hid_t       fid        = H5I_INVALID_HID;
-    hid_t       sid        = H5I_INVALID_HID;
-    hid_t       dcpl1      = H5I_INVALID_HID;
-    hid_t       dcpl2      = H5I_INVALID_HID;
-    hid_t       d1         = H5I_INVALID_HID;
-    hid_t       d2         = H5I_INVALID_HID;
+    uint32_t    evil[4] = {0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU};
+    hid_t       fapl    = H5I_INVALID_HID;
+    hid_t       fid     = H5I_INVALID_HID;
+    hid_t       sid     = H5I_INVALID_HID;
+    hid_t       dcpl1   = H5I_INVALID_HID;
+    hid_t       dcpl2   = H5I_INVALID_HID;
+    hid_t       d1      = H5I_INVALID_HID;
+    hid_t       d2      = H5I_INVALID_HID;
     herr_t      st;
 
     TESTING("H5Dwrite_chunk rejects offset == curr_dims");

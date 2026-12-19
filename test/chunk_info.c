@@ -2465,17 +2465,17 @@ test_earray_unlim_dim_gt_zero(void)
     hsize_t     cdims[2]   = {2, 2};
     int         wdata[4][6];
     int         rdata[4][6];
-    hsize_t     off[2]     = {0, 0};
-    unsigned    fmask      = 0;
-    haddr_t     addr       = 0;
-    hsize_t     sz         = 0;
-    hid_t       fapl       = H5I_INVALID_HID;
-    hid_t       f1         = H5I_INVALID_HID;
-    hid_t       f2         = H5I_INVALID_HID;
-    hid_t       sid        = H5I_INVALID_HID;
-    hid_t       dcpl       = H5I_INVALID_HID;
-    hid_t       d1         = H5I_INVALID_HID;
-    hid_t       d2         = H5I_INVALID_HID;
+    hsize_t     off[2] = {0, 0};
+    unsigned    fmask  = 0;
+    haddr_t     addr   = 0;
+    hsize_t     sz     = 0;
+    hid_t       fapl   = H5I_INVALID_HID;
+    hid_t       f1     = H5I_INVALID_HID;
+    hid_t       f2     = H5I_INVALID_HID;
+    hid_t       sid    = H5I_INVALID_HID;
+    hid_t       dcpl   = H5I_INVALID_HID;
+    hid_t       d1     = H5I_INVALID_HID;
+    hid_t       d2     = H5I_INVALID_HID;
 
     TESTING("Extensible Array chunk queries, H5Ocopy, and H5Dformat_convert with unlim_dim > 0");
 

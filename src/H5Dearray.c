@@ -90,13 +90,13 @@ typedef struct H5D_earray_ctx_t {
 
 /* Extensible Array callback info for iteration over chunks */
 typedef struct H5D_earray_it_ud_t {
-    H5D_chunk_common_ud_t common;                              /* Common info for Fixed Array user data (must be first) */
-    H5D_chunk_rec_t       chunk_rec;                           /* Generic chunk record for callback */
-    hsize_t               swizzled_scaled[H5O_LAYOUT_NDIMS];   /* Swizzled scaled coordinates of current chunk */
-    hsize_t               swizzled_max_chunks[H5O_LAYOUT_NDIMS]; /* Swizzled max # of chunks per dimension */
-    bool                  filtered;                            /* Whether the chunks are filtered */
-    H5D_chunk_cb_func_t   cb;                                  /* Chunk callback routine */
-    void                 *udata;                               /* User data for chunk callback routine */
+    H5D_chunk_common_ud_t common;    /* Common info for Fixed Array user data (must be first) */
+    H5D_chunk_rec_t       chunk_rec; /* Generic chunk record for callback */
+    hsize_t             swizzled_scaled[H5O_LAYOUT_NDIMS]; /* Swizzled scaled coordinates of current chunk */
+    hsize_t             swizzled_max_chunks[H5O_LAYOUT_NDIMS]; /* Swizzled max # of chunks per dimension */
+    bool                filtered;                              /* Whether the chunks are filtered */
+    H5D_chunk_cb_func_t cb;                                    /* Chunk callback routine */
+    void               *udata;                                 /* User data for chunk callback routine */
 } H5D_earray_it_ud_t;
 
 /* Native extensible array element for chunks w/filters */

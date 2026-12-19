@@ -1809,11 +1809,11 @@ test_chunk_copy_cb_shrunk_buf(hid_t fapl)
     hsize_t     start0[1] = {0};
     hsize_t     start1[1] = {256};
     int32_t     data[512];
-    int32_t     val = 0;
-    hid_t       f1  = H5I_INVALID_HID;
-    hid_t       f2  = H5I_INVALID_HID;
-    hid_t       sp  = H5I_INVALID_HID;
-    hid_t       msp = H5I_INVALID_HID;
+    int32_t     val  = 0;
+    hid_t       f1   = H5I_INVALID_HID;
+    hid_t       f2   = H5I_INVALID_HID;
+    hid_t       sp   = H5I_INVALID_HID;
+    hid_t       msp  = H5I_INVALID_HID;
     hid_t       dcpl = H5I_INVALID_HID;
     hid_t       d1   = H5I_INVALID_HID;
 
@@ -1826,7 +1826,8 @@ test_chunk_copy_cb_shrunk_buf(hid_t fapl)
         TEST_ERROR;
     if ((sp = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
         TEST_ERROR;
-    if (H5Pset_chunk(dcpl, 1, cdims) < 0 || H5Pset_scaleoffset(dcpl, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT) < 0)
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 ||
+        H5Pset_scaleoffset(dcpl, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT) < 0)
         TEST_ERROR;
     if ((d1 = H5Dcreate2(f1, "d", H5T_STD_I32LE, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
         TEST_ERROR;
@@ -1848,8 +1849,8 @@ test_chunk_copy_cb_shrunk_buf(hid_t fapl)
     if (H5Ocopy(f1, "d", f2, "d_copy", H5P_DEFAULT, H5P_DEFAULT) < 0)
         TEST_ERROR;
 
-    if (H5Fclose(f2) < 0 || H5Sclose(msp) < 0 || H5Dclose(d1) < 0 || H5Pclose(dcpl) < 0 ||
-        H5Sclose(sp) < 0 || H5Fclose(f1) < 0)
+    if (H5Fclose(f2) < 0 || H5Sclose(msp) < 0 || H5Dclose(d1) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0 ||
+        H5Fclose(f1) < 0)
         TEST_ERROR;
     H5Fdelete(fn1, fapl);
     H5Fdelete(fn2, fapl);
@@ -1921,8 +1922,8 @@ test_contig_copy_dirty_sieve(hid_t fapl)
     if (memcmp(wvals, rvals, sizeof(wvals)) != 0)
         TEST_ERROR;
 
-    if (H5Dclose(d2) < 0 || H5Dclose(d1) < 0 || H5Sclose(msp) < 0 || H5Pclose(dcpl) < 0 ||
-        H5Sclose(sp) < 0 || H5Fclose(f2) < 0 || H5Fclose(f1) < 0)
+    if (H5Dclose(d2) < 0 || H5Dclose(d1) < 0 || H5Sclose(msp) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0 ||
+        H5Fclose(f2) < 0 || H5Fclose(f1) < 0)
         TEST_ERROR;
     H5Fdelete(fn1, fapl);
     H5Fdelete(fn2, fapl);

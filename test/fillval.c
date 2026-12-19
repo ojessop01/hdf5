@@ -2709,9 +2709,9 @@ error:
 static int
 test_scatgath_zero_pieces_read(hid_t fapl)
 {
-    const char *fname    = "fillval_scatgath_zero_pieces.h5";
-    hsize_t     dims[1]  = {16};
-    hsize_t     cdims[1] = {8};
+    const char *fname     = "fillval_scatgath_zero_pieces.h5";
+    hsize_t     dims[1]   = {16};
+    hsize_t     cdims[1]  = {8};
     hsize_t     start1[1] = {8};
     hsize_t     start0[1] = {0};
     hsize_t     count[1]  = {8};
