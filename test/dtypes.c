@@ -14366,6 +14366,289 @@ error:
 #undef VERANAME
 #undef VERTNAME
 
+static herr_t
+custom_array_int_to_dbl_cb(hid_t H5_ATTR_UNUSED src_id, hid_t H5_ATTR_UNUSED dst_id, H5T_cdata_t *cdata,
+                           size_t nelmts, size_t H5_ATTR_UNUSED buf_stride, size_t H5_ATTR_UNUSED bkg_stride,
+                           void *buf, void H5_ATTR_UNUSED *bkg, hid_t H5_ATTR_UNUSED dxpl_id)
+{
+    if (cdata->command == H5T_CONV_INIT) {
+        cdata->need_bkg = H5T_BKG_NO;
+        return 0;
+    }
+    if (cdata->command == H5T_CONV_CONV) {
+        int    *s = (int *)buf;
+        double *d = (double *)buf;
+        for (size_t i = nelmts; i > 0; i--)
+            d[i - 1] = (double)s[i - 1] + 1.0;
+    }
+    return 0;
+}
+
+static int
+test_conv_order_bitfield_and_pad(void)
+{
+    hid_t src = H5I_INVALID_HID;
+    hid_t dst = H5I_INVALID_HID;
+
+    TESTING("byte-order conversion respects bitfield precision and padding");
+
+    /* Bitfield LE (prec=16) -> BE (prec=8, zero pad) must clear upper 24 bits */
+    {
+        uint8_t buf[4] = {0xAB, 0xCD, 0x00, 0x00};
+
+        if ((src = H5Tcopy(H5T_STD_B32LE)) < 0 || (dst = H5Tcopy(H5T_STD_B32BE)) < 0)
+            TEST_ERROR;
+        if (H5Tset_precision(src, 16) < 0 || H5Tset_precision(dst, 8) < 0)
+            TEST_ERROR;
+        if (H5Tset_pad(dst, H5T_PAD_ZERO, H5T_PAD_ZERO) < 0)
+            TEST_ERROR;
+        if (H5Tconvert(src, dst, 1, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        if (buf[0] != 0x00 || buf[1] != 0x00 || buf[2] != 0x00 || buf[3] != 0xAB)
+            TEST_ERROR;
+        if (H5Tclose(src) < 0 || H5Tclose(dst) < 0)
+            TEST_ERROR;
+        src = dst = H5I_INVALID_HID;
+    }
+
+    /* Integer LE (prec=16, msb_pad=ZERO) -> BE (prec=16, msb_pad=ONE) must set upper bytes to 0xFF */
+    {
+        uint8_t buf[4] = {0x34, 0x12, 0x00, 0x00};
+
+        if ((src = H5Tcopy(H5T_STD_U32LE)) < 0 || (dst = H5Tcopy(H5T_STD_U32BE)) < 0)
+            TEST_ERROR;
+        if (H5Tset_precision(src, 16) < 0 || H5Tset_precision(dst, 16) < 0)
+            TEST_ERROR;
+        if (H5Tset_pad(src, H5T_PAD_ZERO, H5T_PAD_ZERO) < 0 ||
+            H5Tset_pad(dst, H5T_PAD_ZERO, H5T_PAD_ONE) < 0)
+            TEST_ERROR;
+        if (H5Tconvert(src, dst, 1, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        if (buf[0] != 0xFF || buf[1] != 0xFF || buf[2] != 0x12 || buf[3] != 0x34)
+            TEST_ERROR;
+        if (H5Tclose(src) < 0 || H5Tclose(dst) < 0)
+            TEST_ERROR;
+        src = dst = H5I_INVALID_HID;
+    }
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src);
+        H5Tclose(dst);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_conv_bitfield_large_size(void)
+{
+    hid_t          src = H5I_INVALID_HID;
+    hid_t          dst = H5I_INVALID_HID;
+    unsigned char *buf = NULL;
+
+    TESTING("bitfield conversion larger than 256 bytes");
+
+    if ((src = H5Tcopy(H5T_STD_B8LE)) < 0 || (dst = H5Tcopy(H5T_STD_B8BE)) < 0)
+        TEST_ERROR;
+    if (H5Tset_size(src, 300) < 0 || H5Tset_precision(src, 300 * 8) < 0)
+        TEST_ERROR;
+    if (H5Tset_size(dst, 300) < 0 || H5Tset_precision(dst, 300 * 8) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = (unsigned char *)calloc(300, 1)))
+        TEST_ERROR;
+    buf[0]   = 0xAA;
+    buf[299] = 0x55;
+    if (H5Tconvert(src, dst, 1, buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (buf[0] != 0x55 || buf[299] != 0xAA)
+        TEST_ERROR;
+    free(buf);
+    buf = NULL;
+    if (H5Tclose(src) < 0 || H5Tclose(dst) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src);
+        H5Tclose(dst);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_conv_array_recalc_after_unreg(void)
+{
+    hsize_t adim[1] = {4};
+    hid_t   src_arr = H5I_INVALID_HID;
+    hid_t   dst_arr = H5I_INVALID_HID;
+    double  buf[4];
+    int     in[4] = {1, 2, 3, 4};
+
+    TESTING("array conversion recalculates cached element path after H5Tunregister");
+
+    if ((src_arr = H5Tarray_create2(H5T_NATIVE_INT, 1, adim)) < 0 ||
+        (dst_arr = H5Tarray_create2(H5T_NATIVE_DOUBLE, 1, adim)) < 0)
+        TEST_ERROR;
+
+    memcpy(buf, in, sizeof(in));
+    if (H5Tconvert(src_arr, dst_arr, 1, buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    if (H5Tregister(H5T_PERS_HARD, "test_arr_i2d", H5T_NATIVE_INT, H5T_NATIVE_DOUBLE,
+                    custom_array_int_to_dbl_cb) < 0)
+        TEST_ERROR;
+    if (H5Tunregister(H5T_PERS_HARD, "test_arr_i2d", H5T_NATIVE_INT, H5T_NATIVE_DOUBLE,
+                      custom_array_int_to_dbl_cb) < 0)
+        TEST_ERROR;
+
+    memcpy(buf, in, sizeof(in));
+    if (H5Tconvert(src_arr, dst_arr, 1, buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 4; i++)
+        if (fabs(buf[i] - (double)in[i]) > 1e-12)
+            TEST_ERROR;
+
+    if (H5Tclose(src_arr) < 0 || H5Tclose(dst_arr) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src_arr);
+        H5Tclose(dst_arr);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_conv_ref_write_err_cleanup(void)
+{
+    const char *fn1   = "dt_ref_err_f1.h5";
+    const char *fn2   = "dt_ref_err_f2.h5";
+    hsize_t     d1[1] = {1};
+    hsize_t     d4[1] = {4};
+    hid_t       fapl  = H5I_INVALID_HID;
+    hid_t       sp1   = H5I_INVALID_HID;
+    hid_t       sp4   = H5I_INVALID_HID;
+    hid_t       f1    = H5I_INVALID_HID;
+    hid_t       f2    = H5I_INVALID_HID;
+    hid_t       dset  = H5I_INVALID_HID;
+    hid_t       attr  = H5I_INVALID_HID;
+    int         val   = 42;
+    H5R_ref_t   wext;
+    H5R_ref_t   refs[4];
+    herr_t      st_w;
+
+    TESTING("reference conversion write error does not free disk-format bytes");
+
+    memset(&wext, 0, sizeof(wext));
+    memset(refs, 0, sizeof(refs));
+
+    if ((fapl = h5_fileaccess()) < 0)
+        TEST_ERROR;
+
+    if ((sp1 = H5Screate_simple(1, d1, NULL)) < 0 || (sp4 = H5Screate_simple(1, d4, NULL)) < 0)
+        TEST_ERROR;
+    if ((f2 = H5Fcreate(fn2, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(f2, "t2", H5T_NATIVE_INT, sp1, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    dset = H5I_INVALID_HID;
+
+    if ((f1 = H5Fcreate(fn1, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(f1, "t1", H5T_NATIVE_INT, sp1, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((attr = H5Acreate2(dset, "attr1", H5T_NATIVE_INT, sp1, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Awrite(attr, H5T_NATIVE_INT, &val) < 0 || H5Aclose(attr) < 0 || H5Dclose(dset) < 0)
+        TEST_ERROR;
+    attr = dset = H5I_INVALID_HID;
+
+    if ((dset = H5Dcreate2(f1, "ext_ref", H5T_STD_REF, sp1, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Rcreate_object(f2, "t2", H5P_DEFAULT, &wext) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(dset, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, &wext) < 0)
+        TEST_ERROR;
+    if (H5Rdestroy(&wext) < 0 || H5Dclose(dset) < 0 || H5Fclose(f1) < 0 || H5Fclose(f2) < 0)
+        TEST_ERROR;
+    dset = f1 = f2 = H5I_INVALID_HID;
+
+    /* Reopen f1 without f2 open so refs[1] has unopened external file (fails encode) */
+    if ((f1 = H5Fopen(fn1, H5F_ACC_RDWR, fapl)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dopen2(f1, "ext_ref", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Rcreate_attr(f1, "t1", "attr1", H5P_DEFAULT, &refs[0]) < 0)
+        TEST_ERROR;
+    if (H5Dread(dset, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, &refs[1]) < 0 || H5Dclose(dset) < 0)
+        TEST_ERROR;
+    dset = H5I_INVALID_HID;
+
+    if ((dset = H5Dcreate2(f1, "refs_out", H5T_STD_REF, sp4, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        st_w = H5Dwrite(dset, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs);
+    }
+    H5E_END_TRY
+    if (st_w >= 0)
+        TEST_ERROR;
+    if (H5Rdestroy(&refs[0]) < 0 || H5Rdestroy(&refs[1]) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset) < 0 || H5Fclose(f1) < 0)
+        TEST_ERROR;
+    dset = f1 = H5I_INVALID_HID;
+    if (H5Sclose(sp4) < 0 || H5Sclose(sp1) < 0)
+        TEST_ERROR;
+    sp4 = sp1 = H5I_INVALID_HID;
+
+    H5Fdelete(fn1, fapl);
+    H5Fdelete(fn2, fapl);
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Rdestroy(&wext);
+        H5Rdestroy(&refs[0]);
+        H5Rdestroy(&refs[1]);
+        H5Aclose(attr);
+        H5Dclose(dset);
+        H5Fclose(f1);
+        H5Fclose(f2);
+        H5Sclose(sp4);
+        H5Sclose(sp1);
+        H5Fdelete(fn1, fapl);
+        H5Fdelete(fn2, fapl);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -14488,6 +14771,13 @@ main(void)
     nerrors += test_versionbounds();
 
     nerrors += test_complex_type_versionbounds();
+
+    nerrors += test_conv_order_bitfield_and_pad();
+    nerrors += test_conv_bitfield_large_size();
+    nerrors += test_conv_array_recalc_after_unreg();
+    if (!driver_is_parallel) {
+        nerrors += test_conv_ref_write_err_cleanup();
+    }
 
     if (nerrors) {
         printf("***** %lu FAILURE%s! *****\n", nerrors, 1 == nerrors ? "" : "S");
