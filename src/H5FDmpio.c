@@ -3309,10 +3309,73 @@ H5FD__mpio_read_selection(H5FD_t *_file, H5FD_mem_t type, hid_t H5_ATTR_UNUSED d
 #endif
 
         /*
-         * This gives us zeroes beyond end of physical MPI file.
+         * Zero only the unread selected bytes beyond end of physical MPI file
+         * across all pieces without clobbering unselected memory or overflowing bufs[0].
          */
-        if ((n = (io_size - bytes_read)) > 0)
-            memset((char *)bufs[0] + bytes_read, 0, (size_t)n);
+        if ((n = (io_size - bytes_read)) > 0) {
+            MPI_Count       bytes_to_skip = bytes_read;
+            size_t          cur_elmt_size = 0;
+            void           *cur_buf       = NULL;
+            H5S_sel_iter_t *mem_iter      = NULL;
+            hsize_t         off[128];
+            size_t          len[128];
+
+            if (NULL == (mem_iter = (H5S_sel_iter_t *)H5MM_calloc(sizeof(H5S_sel_iter_t))))
+                HGOTO_ERROR(H5E_VFL, H5E_CANTALLOC, FAIL, "can't allocate selection iterator");
+
+            for (i = 0; i < count; i++) {
+                hssize_t  snpoints;
+                MPI_Count piece_bytes;
+
+                if (s_element_sizes[i] != 0)
+                    cur_elmt_size = s_element_sizes[i];
+                if (s_bufs[i].vp != NULL)
+                    cur_buf = s_bufs[i].vp;
+
+                snpoints    = (hssize_t)H5S_GET_SELECT_NPOINTS(s_mem_spaces[i]);
+                piece_bytes = (MPI_Count)snpoints * (MPI_Count)cur_elmt_size;
+                if (bytes_to_skip >= piece_bytes) {
+                    bytes_to_skip -= piece_bytes;
+                    continue;
+                }
+
+                if (H5S_select_iter_init(mem_iter, s_mem_spaces[i], cur_elmt_size, 0) < 0) {
+                    mem_iter = H5MM_xfree(mem_iter);
+                    HGOTO_ERROR(H5E_VFL, H5E_CANTINIT, FAIL, "unable to initialize memory selection iterator");
+                }
+
+                {
+                    size_t nelem_left = (size_t)snpoints;
+                    while (nelem_left > 0) {
+                        size_t nseq = 0, nelem = 0, s;
+
+                        if (H5S_SELECT_ITER_GET_SEQ_LIST(mem_iter, 128, nelem_left, &nseq, &nelem, off, len) <
+                            0) {
+                            (void)H5S_SELECT_ITER_RELEASE(mem_iter);
+                            mem_iter = H5MM_xfree(mem_iter);
+                            HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "sequence length generation failed");
+                        }
+                        for (s = 0; s < nseq; s++) {
+                            if (bytes_to_skip >= (MPI_Count)len[s]) {
+                                bytes_to_skip -= (MPI_Count)len[s];
+                            }
+                            else {
+                                memset((char *)cur_buf + off[s] + (size_t)bytes_to_skip, 0,
+                                       len[s] - (size_t)bytes_to_skip);
+                                bytes_to_skip = 0;
+                            }
+                        }
+                        nelem_left -= nelem;
+                    }
+                }
+
+                if (H5S_SELECT_ITER_RELEASE(mem_iter) < 0) {
+                    mem_iter = H5MM_xfree(mem_iter);
+                    HGOTO_ERROR(H5E_VFL, H5E_CANTFREE, FAIL, "unable to release selection iterator");
+                }
+            }
+            mem_iter = H5MM_xfree(mem_iter);
+        }
 
     } /* end if */
     else {
