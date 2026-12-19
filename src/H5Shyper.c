@@ -608,7 +608,8 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
         if (iter->elmt_size > 0) {
             /* Check for any "contiguous" blocks that can be flattened */
             for (u = (rank - 1); u > 0; u--) {
-                if (tdiminfo[u].count == 1 && tdiminfo[u].block == mem_size[u]) {
+                if (tdiminfo[u].count == 1 && tdiminfo[u].block == mem_size[u] &&
+                    ((hssize_t)tdiminfo[u].start + iter->sel_off[u]) == 0) {
                     cont_dim++;
                     iter->u.hyp.flattened[u] = true;
                 } /* end if */
@@ -630,9 +631,9 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
             /* "Flatten" dataspace extent and selection information */
             curr_dim = flat_rank - 1;
             for (i = (int)rank - 1, acc = 1; i >= 0; i--) {
-                if (tdiminfo[i].block == mem_size[i] && i > 0) {
+                if (iter->u.hyp.flattened[i]) {
                     /* "Flatten" this dimension */
-                    assert(tdiminfo[i].start == 0);
+                    assert(((hssize_t)tdiminfo[i].start + iter->sel_off[i]) == 0);
                     acc *= mem_size[i];
 
                     /* Indicate that the dimension was flattened */
