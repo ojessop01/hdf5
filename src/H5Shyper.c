@@ -4818,6 +4818,8 @@ H5S__get_select_hyper_blocklist(H5S_t *space, hsize_t startblock, hsize_t numblo
                     temp_dim--;
                 } /* end while */
             }     /* end if */
+            else if (fast_dim == 0)
+                done = true;
 
             /* Re-compute offset & end arrays */
             if (!done)
