@@ -897,6 +897,24 @@ H5A__dense_rename(H5F_t *f, const H5O_ainfo_t *ainfo, const char *old_name, cons
         HGOTO_ERROR(H5E_ATTR, H5E_NOTFOUND, FAIL, "can't locate attribute in name index");
     assert(attr_copy);
 
+    /* Validate new_name before mutating creation-order or name B-trees */
+    if (strlen(new_name) + 1 > UINT16_MAX)
+        HGOTO_ERROR(H5E_ATTR, H5E_BADVALUE, FAIL,
+                    "attribute name length exceeds maximum representable 16-bit size");
+    {
+        H5A_bt2_ud_common_t chk_udata  = udata;
+        bool                new_exists = false;
+
+        chk_udata.name          = new_name;
+        chk_udata.name_hash     = H5_checksum_lookup3(new_name, strlen(new_name), 0);
+        chk_udata.found_op      = NULL;
+        chk_udata.found_op_data = NULL;
+        if (H5B2_find(bt2_name, &chk_udata, &new_exists, NULL, NULL) < 0)
+            HGOTO_ERROR(H5E_ATTR, H5E_NOTFOUND, FAIL, "can't search for new attribute name in name index");
+        if (new_exists)
+            HGOTO_ERROR(H5E_ATTR, H5E_ALREADYEXISTS, FAIL, "attribute already exists");
+    }
+
     /* Check if message is already shared */
     if ((shared_mesg = H5O_msg_is_shared(H5O_ATTR_ID, attr_copy)) < 0)
         HGOTO_ERROR(H5E_ATTR, H5E_CANTGET, FAIL, "error determining if message is shared");

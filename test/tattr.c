@@ -11962,6 +11962,226 @@ test_attr_delete_last_dense(hid_t fcpl, hid_t fapl)
 
 /****************************************************************
 **
+**  test_attr_max_name_and_rename(): Regression tests for:
+**   - Rejecting attribute names >= 65535 chars (16-bit name_len overflow)
+**   - Dense attribute creation-order B-tree preservation on failed rename
+**   - Compact SOHM-shared attribute rename keeping heap storage and
+**     restoring state on failure without overflowing OHDR slot
+**
+****************************************************************/
+static void
+test_attr_max_name_and_rename(void)
+{
+    const char *f_a21a     = "tattr_reg_a21a.h5";
+    const char *f_a21b     = "tattr_reg_a21b.h5";
+    const char *long_name1 = "long_shared_attribute_name_exceeding_60_bytes_threshold_xxxx";
+    const char *long_name2 = "other_shared_attribute_name_exceeding_60_bytes_threshold_yyy";
+    char       *oversize   = NULL;
+    hid_t       fid        = H5I_INVALID_HID;
+    hid_t       gid1       = H5I_INVALID_HID;
+    hid_t       gid2       = H5I_INVALID_HID;
+    hid_t       sid        = H5I_INVALID_HID;
+    hid_t       aid        = H5I_INVALID_HID;
+    hid_t       fcpl       = H5I_INVALID_HID;
+    hid_t       fapl       = H5I_INVALID_HID;
+    hid_t       gcpl       = H5I_INVALID_HID;
+    int         val1 = 1, val2 = 2, val7 = 7, rval = 0;
+    herr_t      ret;
+
+    MESSAGE(5, ("Testing attribute name length limit and dense/SOHM rename error handling\n"));
+
+    oversize = (char *)malloc(65536);
+    CHECK_PTR(oversize, "malloc oversize attr name");
+    memset(oversize, 'a', 65535);
+    oversize[65535] = '\0';
+
+    /* 1. A-1: 65535-char attribute name (name_len == 65536 > UINT16_MAX) must be rejected */
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, FAIL, "H5Pcreate fapl");
+    ret = H5Pset_fapl_core(fapl, (size_t)4096, false);
+    CHECK(ret, FAIL, "H5Pset_fapl_core");
+    ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+    CHECK(ret, FAIL, "H5Pset_libver_bounds");
+    fid = H5Fcreate("tattr_reg_a1.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    CHECK(fid, FAIL, "H5Fcreate tattr_reg_a1");
+    sid = H5Screate(H5S_SCALAR);
+    CHECK(sid, FAIL, "H5Screate");
+
+    H5E_BEGIN_TRY
+    {
+        aid = H5Acreate2(fid, oversize, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    VERIFY(aid, FAIL, "H5Acreate2 should reject 65535-char attribute name");
+    if (aid >= 0) {
+        ret = H5Aclose(aid);
+        CHECK(ret, FAIL, "H5Aclose");
+    }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    /* 2. A-21a: Failed dense attribute rename must not corrupt creation-order B-tree */
+    HDremove(f_a21a);
+    fid = H5Fcreate(f_a21a, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(fid, FAIL, "H5Fcreate f_a21a");
+    gcpl = H5Pcreate(H5P_GROUP_CREATE);
+    CHECK(gcpl, FAIL, "H5Pcreate gcpl");
+    ret = H5Pset_attr_phase_change(gcpl, 0, 0);
+    CHECK(ret, FAIL, "H5Pset_attr_phase_change");
+    ret = H5Pset_attr_creation_order(gcpl, H5P_CRT_ORDER_TRACKED | H5P_CRT_ORDER_INDEXED);
+    CHECK(ret, FAIL, "H5Pset_attr_creation_order");
+    gid1 = H5Gcreate2(fid, "g", H5P_DEFAULT, gcpl, H5P_DEFAULT);
+    CHECK(gid1, FAIL, "H5Gcreate2");
+    sid = H5Screate(H5S_SCALAR);
+    CHECK(sid, FAIL, "H5Screate");
+
+    aid = H5Acreate2(gid1, "a1", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(aid, FAIL, "H5Acreate2 a1");
+    ret = H5Awrite(aid, H5T_NATIVE_INT, &val1);
+    CHECK(ret, FAIL, "H5Awrite a1");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose a1");
+
+    aid = H5Acreate2(gid1, "a2", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(aid, FAIL, "H5Acreate2 a2");
+    ret = H5Awrite(aid, H5T_NATIVE_INT, &val2);
+    CHECK(ret, FAIL, "H5Awrite a2");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose a2");
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Arename(gid1, "a1", "a2");
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Arename to existing dense attr should fail");
+
+    ret = H5Adelete(gid1, "a1");
+    CHECK(ret, FAIL, "H5Adelete a1 after failed duplicate dense rename");
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Arename(gid1, "a2", oversize);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Arename to 65535-char dense attr should fail");
+
+    ret = H5Adelete(gid1, "a2");
+    CHECK(ret, FAIL, "H5Adelete a2 after failed oversize dense rename");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Gclose(gid1);
+    CHECK(ret, FAIL, "H5Gclose");
+    ret = H5Pclose(gcpl);
+    CHECK(ret, FAIL, "H5Pclose gcpl");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose f_a21a");
+    HDremove(f_a21a);
+
+    /* 3. A-21b: Compact shared attribute rename below min_mesg_size must fail cleanly
+     *    without overflowing the 10-byte shared OHDR slot on close, and renaming to
+     *    another >= min_mesg_size name must stay valid in SOHM heap storage. */
+    HDremove(f_a21b);
+    fcpl = H5Pcreate(H5P_FILE_CREATE);
+    CHECK(fcpl, FAIL, "H5Pcreate fcpl");
+    ret = H5Pset_shared_mesg_nindexes(fcpl, 1);
+    CHECK(ret, FAIL, "H5Pset_shared_mesg_nindexes");
+    ret = H5Pset_shared_mesg_index(fcpl, 0, H5O_SHMESG_ATTR_FLAG, 60);
+    CHECK(ret, FAIL, "H5Pset_shared_mesg_index");
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, FAIL, "H5Pcreate fapl");
+    ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+    CHECK(ret, FAIL, "H5Pset_libver_bounds");
+
+    fid = H5Fcreate(f_a21b, H5F_ACC_TRUNC, fcpl, fapl);
+    CHECK(fid, FAIL, "H5Fcreate f_a21b");
+    gid1 = H5Gcreate2(fid, "g1", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(gid1, FAIL, "H5Gcreate2 g1");
+    gid2 = H5Gcreate2(fid, "g2", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(gid2, FAIL, "H5Gcreate2 g2");
+    sid = H5Screate(H5S_SCALAR);
+    CHECK(sid, FAIL, "H5Screate");
+
+    aid = H5Acreate2(gid1, long_name1, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(aid, FAIL, "H5Acreate2 g1 shared attr");
+    ret = H5Awrite(aid, H5T_NATIVE_INT, &val7);
+    CHECK(ret, FAIL, "H5Awrite g1");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose g1");
+
+    aid = H5Acreate2(gid2, long_name1, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(aid, FAIL, "H5Acreate2 g2 shared attr");
+    ret = H5Awrite(aid, H5T_NATIVE_INT, &val7);
+    CHECK(ret, FAIL, "H5Awrite g2");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose g2");
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Arename(gid2, long_name1, "a");
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Arename compact shared attr below min_mesg_size should fail");
+
+    ret = H5Arename(gid1, long_name1, long_name2);
+    CHECK(ret, FAIL, "H5Arename compact shared attr to >=60B name");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Gclose(gid2);
+    CHECK(ret, FAIL, "H5Gclose g2");
+    ret = H5Gclose(gid1);
+    CHECK(ret, FAIL, "H5Gclose g1");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose f_a21b");
+
+    /* Reopen and verify both attributes remain intact */
+    fid = H5Fopen(f_a21b, H5F_ACC_RDONLY, H5P_DEFAULT);
+    CHECK(fid, FAIL, "H5Fopen f_a21b");
+    gid1 = H5Gopen2(fid, "g1", H5P_DEFAULT);
+    CHECK(gid1, FAIL, "H5Gopen2 g1");
+    gid2 = H5Gopen2(fid, "g2", H5P_DEFAULT);
+    CHECK(gid2, FAIL, "H5Gopen2 g2");
+
+    aid = H5Aopen(gid1, long_name2, H5P_DEFAULT);
+    CHECK(aid, FAIL, "H5Aopen g1 renamed shared attr");
+    ret = H5Aread(aid, H5T_NATIVE_INT, &rval);
+    CHECK(ret, FAIL, "H5Aread g1");
+    VERIFY(rval, val7, "renamed shared attr value");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose g1");
+
+    rval = 0;
+    aid  = H5Aopen(gid2, long_name1, H5P_DEFAULT);
+    CHECK(aid, FAIL, "H5Aopen g2 preserved shared attr");
+    ret = H5Aread(aid, H5T_NATIVE_INT, &rval);
+    CHECK(ret, FAIL, "H5Aread g2");
+    VERIFY(rval, val7, "preserved shared attr value after failed rename");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose g2");
+
+    ret = H5Gclose(gid2);
+    CHECK(ret, FAIL, "H5Gclose g2");
+    ret = H5Gclose(gid1);
+    CHECK(ret, FAIL, "H5Gclose g1");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose f_a21b");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose fapl");
+    ret = H5Pclose(fcpl);
+    CHECK(ret, FAIL, "H5Pclose fcpl");
+    HDremove(f_a21b);
+    free(oversize);
+} /* test_attr_max_name_and_rename() */
+
+/****************************************************************
+**
 **  test_attr(): Main H5A (attribute) testing routine.
 **
 ****************************************************************/
@@ -11979,6 +12199,8 @@ test_attr(void H5_ATTR_UNUSED *params)
     herr_t   ret;              /* Generic return value */
 
     MESSAGE(5, ("Testing Attributes\n"));
+
+    test_attr_max_name_and_rename();
 
     fapl = H5Pcreate(H5P_FILE_ACCESS);
     CHECK(fapl, FAIL, "H5Pcreate");

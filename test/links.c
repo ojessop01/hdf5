@@ -23612,6 +23612,132 @@ error:
     return FAIL;
 }
 
+static herr_t
+test_copy_abs_dest_from_subgroup(void)
+{
+    hid_t fapl = H5I_INVALID_HID;
+    hid_t fid  = H5I_INVALID_HID;
+    hid_t sid  = H5I_INVALID_HID;
+    hid_t did  = H5I_INVALID_HID;
+    hid_t sub  = H5I_INVALID_HID;
+
+    TESTING("H5Ocopy to absolute destination path from subgroup (H5L_exists_tolerant)");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_fapl_core(fapl, (size_t)4096, false) < 0)
+        FAIL_STACK_ERROR;
+    if ((fid = H5Fcreate("links_reg_abs.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if ((sid = H5Screate(H5S_SCALAR)) < 0)
+        FAIL_STACK_ERROR;
+    if ((did = H5Dcreate2(fid, "/src", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Dclose(did) < 0)
+        FAIL_STACK_ERROR;
+    did = H5I_INVALID_HID;
+
+    if ((sub = H5Gcreate2(fid, "/sub", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if ((did = H5Dcreate2(sub, "target", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Dclose(did) < 0)
+        FAIL_STACK_ERROR;
+    did = H5I_INVALID_HID;
+
+    /* /target does not exist (only /sub/target does); copying to "/target" via sub must succeed */
+    if (H5Ocopy(fid, "/src", sub, "/target", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Lexists(fid, "/target", H5P_DEFAULT) <= 0)
+        FAIL_PUTS_ERROR("expected /target to exist after H5Ocopy");
+
+    if (H5Gclose(sub) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Sclose(sid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(fid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Gclose(sub);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return FAIL;
+}
+
+static herr_t
+test_copy_through_inter_slink(void)
+{
+    hid_t fapl = H5I_INVALID_HID;
+    hid_t fid  = H5I_INVALID_HID;
+    hid_t sid  = H5I_INVALID_HID;
+    hid_t did  = H5I_INVALID_HID;
+    hid_t gid  = H5I_INVALID_HID;
+
+    TESTING("H5Ocopy through intermediate soft link (H5L_exists_tolerant)");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_fapl_core(fapl, (size_t)4096, false) < 0)
+        FAIL_STACK_ERROR;
+    if ((fid = H5Fcreate("links_reg_slink.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if ((sid = H5Screate(H5S_SCALAR)) < 0)
+        FAIL_STACK_ERROR;
+    if ((did = H5Dcreate2(fid, "/src", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Dclose(did) < 0)
+        FAIL_STACK_ERROR;
+    did = H5I_INVALID_HID;
+
+    if ((gid = H5Gcreate2(fid, "/g", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Gclose(gid) < 0)
+        FAIL_STACK_ERROR;
+    gid = H5I_INVALID_HID;
+
+    if (H5Lcreate_soft("/g", fid, "/slink", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+
+    if (H5Ocopy(fid, "/src", fid, "/slink/dst", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Lexists(fid, "/g/dst", H5P_DEFAULT) <= 0)
+        FAIL_PUTS_ERROR("expected /g/dst to exist after H5Ocopy through /slink/dst");
+
+    if (H5Sclose(sid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(fid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Gclose(gid);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return FAIL;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -23634,6 +23760,8 @@ main(void)
     driver_name = h5_get_test_driver_name();
 
     h5_test_init();
+    nerrors += test_copy_abs_dest_from_subgroup() < 0 ? 1 : 0;
+    nerrors += test_copy_through_inter_slink() < 0 ? 1 : 0;
     fapl = h5_fileaccess();
 
     if (h5_driver_is_default_vfd_compatible(fapl, &driver_is_default_compatible) < 0)

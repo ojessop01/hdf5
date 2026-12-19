@@ -293,6 +293,11 @@ H5A__create(const H5G_loc_t *loc, const char *attr_name, const H5T_t *type, cons
     assert(type);
     assert(space);
 
+    /* Attribute message encodes name length (including NUL) as a 16-bit integer */
+    if (strlen(attr_name) + 1 > UINT16_MAX)
+        HGOTO_ERROR(H5E_ATTR, H5E_BADVALUE, NULL,
+                    "attribute name length exceeds maximum representable 16-bit size");
+
     /* Check for existing attribute with same name */
     /* (technically, the "attribute create" operation will fail for a duplicated
      *  name, but it's going to be hard to unwind all the special cases on

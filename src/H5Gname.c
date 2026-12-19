@@ -940,8 +940,9 @@ H5G_name_replace(const H5O_link_t *lnk, H5G_names_op_t op, H5F_t *src_file, H5RS
                     /* Determine which type of objects to operate on */
                     switch (obj_type) {
                         case H5O_TYPE_GROUP:
-                            /* Search and replace names through group IDs */
-                            search_group = true;
+                            /* Moving/unlinking a group can affect open groups, datasets,
+                             * and committed datatypes whose paths pass through it */
+                            search_group = search_dataset = search_datatype = true;
                             break;
 
                         case H5O_TYPE_DATASET:
@@ -1125,15 +1126,14 @@ H5G_get_name_by_addr(H5F_t *f, const H5O_loc_t *loc, char *name, size_t size, si
         len = strlen(udata.path) + 1; /* Length of path + 1 (for "/") */
 
         /* If there's a buffer provided, copy into it, up to the limit of its size */
-        if (name) {
-            /* Copy the initial path separator */
-            strncpy(name, "/", (size_t)2);
-
-            /* Append the rest of the path */
-            /* (less one character, for the initial path separator) */
-            strncat(name, udata.path, (size - 2));
-            if (len >= size)
+        if (name && size > 0) {
+            if (size == 1)
+                name[0] = '\0';
+            else {
+                name[0] = '/';
+                strncpy(name + 1, udata.path, size - 1);
                 name[size - 1] = '\0';
+            }
         } /* end if */
     }     /* end if */
     else
