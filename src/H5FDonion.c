@@ -1248,10 +1248,11 @@ done:
 static herr_t
 H5FD__onion_open_rw(H5FD_onion_t *file, unsigned int flags, haddr_t maxaddr, bool new_open)
 {
-    unsigned char *buf       = NULL;
-    size_t         size      = 0;
-    uint32_t       checksum  = 0;
-    herr_t         ret_value = SUCCEED;
+    unsigned char *buf             = NULL;
+    hid_t          backing_fapl_id = H5I_INVALID_HID;
+    size_t         size            = 0;
+    uint32_t       checksum        = 0;
+    herr_t         ret_value       = SUCCEED;
 
     FUNC_ENTER_PACKAGE
 
@@ -1263,8 +1264,11 @@ H5FD__onion_open_rw(H5FD_onion_t *file, unsigned int flags, haddr_t maxaddr, boo
         HGOTO_ERROR(H5E_VFL, H5E_UNSUPPORTED, FAIL, "can't write-open write-locked file");
 
     /* Copy history to recovery file */
+    backing_fapl_id = H5FD__onion_get_legit_fapl_id(file->fa.backing_fapl_id);
+    if (H5I_INVALID_HID == backing_fapl_id)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "invalid backing FAPL ID");
     if (H5FD_open(false, &file->recovery_file, file->recovery_file_name,
-                  (flags | H5F_ACC_CREAT | H5F_ACC_TRUNC), file->fa.backing_fapl_id, maxaddr) < 0)
+                  (flags | H5F_ACC_CREAT | H5F_ACC_TRUNC), backing_fapl_id, maxaddr) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTOPENFILE, FAIL, "unable to create recovery file");
 
     if (0 == (size = H5FD__onion_write_history(&file->history, file->recovery_file, 0, 0)))
