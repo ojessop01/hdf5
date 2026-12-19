@@ -601,12 +601,14 @@ H5E__close_msg_cb(void *obj_ptr, hid_t obj_id, void *udata)
     /* Check arguments */
     assert(err_msg);
 
-    /* Close the message if it is in the class being closed */
-    if (err_msg->cls == cls) {
-        if (H5E__close_msg(err_msg, NULL) < 0)
-            HGOTO_ERROR(H5E_ERROR, H5E_CANTCLOSEOBJ, H5_ITER_ERROR, "unable to close error message");
-        if (NULL == H5I_remove(obj_id))
-            HGOTO_ERROR(H5E_ERROR, H5E_CANTREMOVE, H5_ITER_ERROR, "unable to remove error message");
+    /* Close the message if it is an app message in the class being closed, respecting
+     * active internal references (e.g., error stack entries still holding this message ID) */
+    if (err_msg->cls == cls && err_msg->app_msg) {
+        err_msg->cls = NULL;
+        if (H5I_get_ref(obj_id, true) > 0) {
+            if (H5I_dec_app_ref(obj_id) < 0)
+                HGOTO_ERROR(H5E_ERROR, H5E_CANTCLOSEOBJ, H5_ITER_ERROR, "unable to close error message");
+        }
     } /* end if */
 
 done:
@@ -910,16 +912,16 @@ H5E__append_stack(H5E_stack_t *dst_stack, const H5E_stack_t *src_stack)
 
     /* Copy the errors from the source stack to the destination stack */
     for (u = 0; u < src_stack->nused; u++) {
+        /* Check for destination stack full BEFORE writing */
+        if (dst_stack->nused >= H5E_MAX_ENTRIES)
+            break;
+
         /* Copy error stack entry */
         if (H5E__copy_stack_entry(&dst_stack->entries[dst_stack->nused], &src_stack->entries[u]) < 0)
             HGOTO_ERROR(H5E_ERROR, H5E_CANTSET, FAIL, "can't set error entry");
 
         /* Increment # of errors in destination stack */
         dst_stack->nused++;
-
-        /* Check for destination stack full */
-        if (dst_stack->nused >= H5E_MAX_ENTRIES)
-            break;
     } /* end for */
 
 done:

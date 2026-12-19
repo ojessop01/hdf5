@@ -410,6 +410,8 @@ H5I_clear_type(H5I_type_t type, bool force, bool app_ref)
     HASH_ITER(hh, udata.type_info->hash_table, item, tmp)
     {
         if (item->marked) {
+            if (udata.type_info->last_id_info == item)
+                udata.type_info->last_id_info = NULL;
             HASH_DELETE(hh, udata.type_info->hash_table, item);
             item = H5FL_FREE(H5I_id_info_t, item);
         }
@@ -1559,10 +1561,12 @@ H5I__iterate_cb(void *_item, void H5_ATTR_UNUSED *_key, void *_udata)
         void      *object;
         herr_t     cb_ret_val = FAIL;
 
-        /* The stored object pointer might be an H5VL_object_t, in which
-         * case we'll need to get the wrapped object struct (H5F_t *, etc.).
-         */
-        object = H5I__unwrap(info->u.object, type);
+        /* Do not unwrap unrealized future IDs (whose active union member is u.future,
+         * not u.object). */
+        if (info->is_future)
+            object = NULL;
+        else
+            object = H5I__unwrap(info->u.object, type);
 
         /* Invoke callback function */
         /* Prepare & restore library for user callback */
