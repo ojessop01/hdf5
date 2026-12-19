@@ -4689,13 +4689,18 @@ H5Pget_mdc_log_options(hid_t plist_id, bool *is_enabled /*out*/, char *location 
             HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't get start_on_access flag");
 
     /* Get the location */
+    if (location && !location_size)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "location_size cannot be NULL when location is non-NULL");
     if (location || location_size)
         if (H5P_get(plist, H5F_ACS_MDC_LOG_LOCATION_NAME, &location_ptr) < 0)
             HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't get log location");
 
     /* Copy log location to output buffer */
-    if (location_ptr && location)
-        H5MM_memcpy(location, location_ptr, *location_size);
+    if (location_ptr && location && *location_size > 0) {
+        size_t copy_len = MIN(strlen(location_ptr), *location_size - 1);
+        H5MM_memcpy(location, location_ptr, copy_len);
+        location[copy_len] = '\0';
+    }
 
     /* Get location size, including terminating NULL */
     if (location_size) {
