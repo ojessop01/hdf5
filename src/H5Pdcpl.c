@@ -2297,6 +2297,29 @@ H5Pset_virtual(hid_t dcpl_id, hid_t vspace_id, const char *src_file_name, const 
     /* Finish adding entry to list */
     virtual_layout.storage.u.virt.list_nused++;
 done:
+    /* Clean up incomplete entry BEFORE poking layout back into plist so hash table
+     * head pointers updated by HASH_DELETE are persisted into the property list */
+    if (ret_value < 0 && ent) {
+        if (ent->source_file_name && ent->source_file_orig == SIZE_MAX) {
+            HASH_DELETE(hh_source_file, virtual_layout.storage.u.virt.source_file_hash_table, ent);
+            ent->source_file_name = (char *)H5MM_xfree(ent->source_file_name);
+        }
+        if (ent->source_dset_name && ent->source_dset_orig == SIZE_MAX) {
+            HASH_DELETE(hh_source_dset, virtual_layout.storage.u.virt.source_dset_hash_table, ent);
+            ent->source_dset_name = (char *)H5MM_xfree(ent->source_dset_name);
+        }
+        if (ent->source_dset.virtual_select && H5S_close(ent->source_dset.virtual_select) < 0)
+            HDONE_ERROR(H5E_DATASET, H5E_CLOSEERROR, FAIL, "unable to release virtual selection");
+        ent->source_dset.virtual_select = NULL;
+        if (ent->source_select && H5S_close(ent->source_select) < 0)
+            HDONE_ERROR(H5E_DATASET, H5E_CLOSEERROR, FAIL, "unable to release source selection");
+        ent->source_select = NULL;
+        H5D_virtual_free_parsed_name(ent->parsed_source_file_name);
+        ent->parsed_source_file_name = NULL;
+        H5D_virtual_free_parsed_name(ent->parsed_source_dset_name);
+        ent->parsed_source_dset_name = NULL;
+    } /* end if */
+
     /* Set VDS layout information in property list */
     /* (Even on failure, so there's not a mangled layout struct in the list) */
     if (retrieved_layout) {
@@ -2307,36 +2330,10 @@ done:
         } /* end if */
     }     /* end if */
 
-    /* Check if the entry has been partly allocated but not added to the
-     * property list or not included in list_nused */
-    if (ret_value < 0) {
-        /* Free incomplete entry if present */
-        if (ent) {
-            if (ent->source_file_orig == SIZE_MAX)
-                ent->source_file_name = (char *)H5MM_xfree(ent->source_file_name);
-            else
-                HASH_DELETE(hh_source_file, virtual_layout.storage.u.virt.source_file_hash_table, ent);
-            if (ent->source_dset_orig == SIZE_MAX)
-                ent->source_dset_name = (char *)H5MM_xfree(ent->source_dset_name);
-            else
-                HASH_DELETE(hh_source_dset, virtual_layout.storage.u.virt.source_dset_hash_table, ent);
-            if (ent->source_dset.virtual_select && H5S_close(ent->source_dset.virtual_select) < 0)
-                HDONE_ERROR(H5E_DATASET, H5E_CLOSEERROR, FAIL, "unable to release virtual selection");
-            ent->source_dset.virtual_select = NULL;
-            if (ent->source_select && H5S_close(ent->source_select) < 0)
-                HDONE_ERROR(H5E_DATASET, H5E_CLOSEERROR, FAIL, "unable to release source selection");
-            ent->source_select = NULL;
-            H5D_virtual_free_parsed_name(ent->parsed_source_file_name);
-            ent->parsed_source_file_name = NULL;
-            H5D_virtual_free_parsed_name(ent->parsed_source_dset_name);
-            ent->parsed_source_dset_name = NULL;
-        } /* end if */
-
-        /* Free list if necessary */
-        if (free_list)
-            virtual_layout.storage.u.virt.list =
-                (H5O_storage_virtual_ent_t *)H5MM_xfree(virtual_layout.storage.u.virt.list);
-    } /* end if */
+    /* Free list if necessary */
+    if (ret_value < 0 && free_list)
+        virtual_layout.storage.u.virt.list =
+            (H5O_storage_virtual_ent_t *)H5MM_xfree(virtual_layout.storage.u.virt.list);
     FUNC_LEAVE_API(ret_value)
 } /* end H5Pset_virtual() */
 
