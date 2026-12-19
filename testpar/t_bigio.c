@@ -1889,9 +1889,9 @@ test_mpio_large_span_and_offset_fixes(void)
             int      init[16], out[2] = {-1, -1};
             int      exp0 = 100 + (int)foff[0];
             hid_t    ds   = H5Screate_simple(1, dims, NULL);
-            hid_t    did  = H5Dcreate2(fid, "d_pts", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-            hid_t    fsp  = H5Screate_simple(1, dims, NULL);
-            hid_t    msp  = H5Screate_simple(1, mdims, NULL);
+            hid_t did = H5Dcreate2(fid, "d_pts", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            hid_t fsp = H5Screate_simple(1, dims, NULL);
+            hid_t msp = H5Screate_simple(1, mdims, NULL);
 
             for (int i = 0; i < 16; i++)
                 init[i] = 100 + i;
@@ -1918,9 +1918,9 @@ test_mpio_large_span_and_offset_fixes(void)
             hssize_t moff[2] = {2, 0};
             int      src[6]  = {10, 20, 30, 40, 50, 60};
             int      mem[4][4];
-            hid_t    ds  = H5Screate_simple(1, fdims, NULL);
-            hid_t    did = H5Dcreate2(fid, "d_irreg", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-            hid_t    msp = H5Screate_simple(2, mdims, NULL);
+            hid_t    ds = H5Screate_simple(1, fdims, NULL);
+            hid_t did = H5Dcreate2(fid, "d_irreg", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            hid_t msp = H5Screate_simple(2, mdims, NULL);
 
             memset(mem, 0, sizeof(mem));
             VRFY_G((H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl, src) >= 0), "H5Dwrite irreg");

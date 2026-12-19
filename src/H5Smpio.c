@@ -76,10 +76,9 @@ static herr_t H5S__mpio_reg_hyper_type(H5S_t *space, size_t elmt_size, MPI_Datat
 static herr_t H5S__mpio_span_hyper_type(const H5S_t *space, size_t elmt_size, MPI_Datatype *new_type,
                                         int *count, bool *is_derived_type);
 static herr_t H5S__release_datatype(H5S_mpio_mpitype_list_t *type_list);
-static herr_t H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down,
-                                   const hssize_t *sel_off, size_t elmt_size, const MPI_Datatype *elmt_type,
-                                   MPI_Datatype *span_type, H5S_mpio_mpitype_list_t *type_list,
-                                   unsigned op_info_i, uint64_t op_gen);
+static herr_t H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, const hssize_t *sel_off,
+                                   size_t elmt_size, const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
+                                   H5S_mpio_mpitype_list_t *type_list, unsigned op_info_i, uint64_t op_gen);
 
 /*****************************/
 /* Library Private Variables */
@@ -1124,9 +1123,8 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, const hs
                             int bl1 = 1;
 
                             if (MPI_SUCCESS !=
-                                (mpi_code = MPI_Type_create_struct(
-                                     1, &bl1, &disp[0], &temp_type,
-                                     &spans->op_info[op_info_i].u.down_type))) {
+                                (mpi_code = MPI_Type_create_struct(1, &bl1, &disp[0], &temp_type,
+                                                                   &spans->op_info[op_info_i].u.down_type))) {
                                 (void)MPI_Type_free(&temp_type);
                                 HMPI_GOTO_ERROR(FAIL, "MPI_Type_create_struct failed", mpi_code)
                             }
@@ -1142,10 +1140,10 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, const hs
                         MPI_Datatype dt[2] = {spans->op_info[op_info_i].u.down_type, temp_type};
 
                         if (MPI_SUCCESS != (mpi_code = MPI_Type_create_struct(
-                                                2,                                        /* count */
-                                                bl,                                       /* blocklength */
-                                                ds,                                       /* stride in bytes*/
-                                                dt,                                       /* old type */
+                                                2,  /* count */
+                                                bl, /* blocklength */
+                                                ds, /* stride in bytes*/
+                                                dt, /* old type */
                                                 &spans->op_info[op_info_i].u.down_type))) /* new type */ {
                             (void)MPI_Type_free(&dt[0]);
                             (void)MPI_Type_free(&dt[1]);

@@ -3341,7 +3341,8 @@ H5FD__mpio_read_selection(H5FD_t *_file, H5FD_mem_t type, hid_t H5_ATTR_UNUSED d
 
                 if (H5S_select_iter_init(mem_iter, s_mem_spaces[i], cur_elmt_size, 0) < 0) {
                     mem_iter = H5MM_xfree(mem_iter);
-                    HGOTO_ERROR(H5E_VFL, H5E_CANTINIT, FAIL, "unable to initialize memory selection iterator");
+                    HGOTO_ERROR(H5E_VFL, H5E_CANTINIT, FAIL,
+                                "unable to initialize memory selection iterator");
                 }
 
                 {
