@@ -2431,8 +2431,8 @@ test_pb_read_unaligned_middle_page(hid_t orig_fapl)
 
     free(rbuf);
     rbuf = NULL;
-    if (H5Sclose(mr) < 0 || H5Sclose(m1) < 0 || H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 ||
-        H5Sclose(sp) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
+    if (H5Sclose(mr) < 0 || H5Sclose(m1) < 0 || H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0 ||
+        H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
         TEST_ERROR;
 
     PASSED();
@@ -2535,8 +2535,8 @@ test_pb_read_sparse_slist(hid_t orig_fapl)
 
     free(rbuf);
     rbuf = NULL;
-    if (H5Sclose(mr) < 0 || H5Sclose(m1) < 0 || H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 ||
-        H5Sclose(sp) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
+    if (H5Sclose(mr) < 0 || H5Sclose(m1) < 0 || H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sp) < 0 ||
+        H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
         TEST_ERROR;
 
     PASSED();

@@ -829,8 +829,7 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                     else {
                         offset = search_addr - addr;
 
-                        H5MM_memcpy((uint8_t *)buf + offset, page_entry->page_buf_ptr,
-                                    page_buf->page_size);
+                        H5MM_memcpy((uint8_t *)buf + offset, page_entry->page_buf_ptr, page_buf->page_size);
                     } /* end else */
                 }     /* end if */
                 node = H5SL_next(node);
@@ -1169,8 +1168,8 @@ H5PB_write(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, const
                 if (mf_entry)
                     mf_entry = H5FL_FREE(H5PB_entry_t, mf_entry);
             }
-        }         /* end for */
-    }             /* end if */
+        } /* end for */
+    }     /* end if */
     else {
         /* An access could span 1 or 2 PBs at this point so we need to handle that */
         assert(1 == num_touched_pages || 2 == num_touched_pages);
