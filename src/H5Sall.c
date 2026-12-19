@@ -712,8 +712,9 @@ done:
 static herr_t
 H5S__all_bounds(const H5S_t *space, hsize_t *start, hsize_t *end)
 {
-    unsigned rank; /* Dataspace rank */
-    unsigned i;    /* index variable */
+    unsigned rank;                /* Dataspace rank */
+    unsigned i;                   /* index variable */
+    herr_t   ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_PACKAGE_NOERR
 
@@ -724,13 +725,18 @@ H5S__all_bounds(const H5S_t *space, hsize_t *start, hsize_t *end)
     /* Get the dataspace extent rank */
     rank = space->extent.rank;
 
-    /* Just copy over the complete extent */
-    for (i = 0; i < rank; i++) {
-        start[i] = 0;
-        end[i]   = space->extent.size[i] - 1;
-    } /* end for */
+    /* Check for empty extent (no elements selected) */
+    if (0 == space->extent.nelem)
+        ret_value = FAIL;
+    else {
+        /* Just copy over the complete extent */
+        for (i = 0; i < rank; i++) {
+            start[i] = 0;
+            end[i]   = space->extent.size[i] - 1;
+        } /* end for */
+    } /* end else */
 
-    FUNC_LEAVE_NOAPI(SUCCEED)
+    FUNC_LEAVE_NOAPI(ret_value)
 } /* end H5S__all_bounds() */
 
 /*--------------------------------------------------------------------------

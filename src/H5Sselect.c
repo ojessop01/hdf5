@@ -1682,8 +1682,8 @@ H5S_select_shape_same(H5S_t *space1, H5S_t *space2)
         sel_a_type = H5S_GET_SELECT_TYPE(space_a);
         sel_b_type = H5S_GET_SELECT_TYPE(space_b);
 
-        /* If selections aren't "none", compare their bounds */
-        if (sel_a_type != H5S_SEL_NONE && sel_b_type != H5S_SEL_NONE) {
+        /* If selections aren't "none" or empty, compare their bounds */
+        if (sel_a_type != H5S_SEL_NONE && sel_b_type != H5S_SEL_NONE && H5S_GET_SELECT_NPOINTS(space_a) > 0) {
             hsize_t low_a[H5S_MAX_RANK];  /* Low bound of selection in dataspace a */
             hsize_t low_b[H5S_MAX_RANK];  /* Low bound of selection in dataspace b */
             hsize_t high_a[H5S_MAX_RANK]; /* High bound of selection in dataspace a */

@@ -10177,9 +10177,18 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
 
                 case H5S_SELECT_XOR:  /* Binary "xor" operation for hyperslabs */
                 case H5S_SELECT_NOTB: /* Binary "A not B" operation for hyperslabs */
-                    /* Convert current "all" selection to "real" hyperslab selection */
-                    /* Then allow operation to proceed */
-                    {
+                    if (0 == space->extent.nelem) {
+                        /* Zero-sized "all" selection has no elements: treat as "none" */
+                        if (H5S_select_none(space) < 0)
+                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
+                        if (op == H5S_SELECT_XOR)
+                            op = H5S_SELECT_SET;
+                        else
+                            HGOTO_DONE(SUCCEED);
+                    }
+                    else {
+                        /* Convert current "all" selection to "real" hyperslab selection */
+                        /* Then allow operation to proceed */
                         const hsize_t *tmp_start;  /* Temporary start information */
                         const hsize_t *tmp_stride; /* Temporary stride information */
                         const hsize_t *tmp_count;  /* Temporary count information */
@@ -10194,7 +10203,7 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
                         if (H5S_select_hyperslab(space, H5S_SELECT_SET, tmp_start, tmp_stride, tmp_count,
                                                  tmp_block) < 0)
                             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't convert selection");
-                    } /* end case */
+                    } /* end else */
                     break;
 
                 case H5S_SELECT_NOTA: /* Binary "B not A" operation for hyperslabs */
