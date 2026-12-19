@@ -2924,6 +2924,289 @@ error:
     return 1;
 } /* test_single_chunk() */
 
+static H5T_conv_ret_t
+thread_read_abort_cb(H5T_conv_except_t H5_ATTR_UNUSED except_type, hid_t H5_ATTR_UNUSED src_id,
+                     hid_t H5_ATTR_UNUSED dst_id, void H5_ATTR_UNUSED *src_buf, void H5_ATTR_UNUSED *dst_buf,
+                     void H5_ATTR_UNUSED *op_data)
+{
+    return H5T_CONV_ABORT;
+}
+
+static int
+test_direct_write_filter_mask_update(void)
+{
+    const char *fname     = "direct_chunk_fmask_upd.h5";
+    hsize_t     dims[1]   = {32};
+    hsize_t     cdims[1]  = {16};
+    hsize_t     offset[1] = {0};
+    uint32_t    init_data[32];
+    uint32_t    raw_chunk[16];
+    uint32_t    rdata[32];
+    unsigned    fmask_out = 999;
+    haddr_t     addr_out  = 0;
+    hsize_t     size_out  = 0;
+    hid_t       fapl      = H5I_INVALID_HID;
+    hid_t       fid       = H5I_INVALID_HID;
+    hid_t       sid       = H5I_INVALID_HID;
+    hid_t       dcpl      = H5I_INVALID_HID;
+    hid_t       did       = H5I_INVALID_HID;
+
+    TESTING("H5Dwrite_chunk updates stored filter_mask on equal-size overwrite");
+
+    for (unsigned i = 0; i < 32; i++)
+        init_data[i] = 0x11223300U + i;
+    for (unsigned i = 0; i < 16; i++)
+        raw_chunk[i] = 0xAABBCC00U + i;
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_libver_bounds(fapl, H5F_LIBVER_EARLIEST, H5F_LIBVER_LATEST) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 || H5Pset_shuffle(dcpl) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "d", H5T_NATIVE_UINT32, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_NATIVE_UINT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, init_data) < 0 || H5Dclose(did) < 0)
+        TEST_ERROR;
+    did = H5I_INVALID_HID;
+
+    if ((did = H5Dopen2(fid, "d", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite_chunk(did, H5P_DEFAULT, 1, offset, sizeof(raw_chunk), raw_chunk) < 0 || H5Dclose(did) < 0)
+        TEST_ERROR;
+    did = H5I_INVALID_HID;
+
+    if ((did = H5Dopen2(fid, "d", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dget_chunk_info_by_coord(did, offset, &fmask_out, &addr_out, &size_out) < 0)
+        TEST_ERROR;
+    if (fmask_out != 1)
+        TEST_ERROR;
+    memset(rdata, 0, sizeof(rdata));
+    if (H5Dread(did, H5T_NATIVE_UINT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    for (unsigned i = 0; i < 16; i++)
+        if (rdata[i] != raw_chunk[i])
+            TEST_ERROR;
+
+    if (H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Fdelete(fname, fapl);
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Pclose(dcpl);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fdelete(fname, fapl);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_direct_chunk_oob_offset(void)
+{
+    const char *fname      = "direct_chunk_oob_off.h5";
+    hsize_t     dims[1]    = {8};
+    hsize_t     cdims[1]   = {4};
+    hsize_t     oob_off[1] = {8};
+    uint32_t    victim_init[8];
+    uint32_t    victim_read[8];
+    uint32_t    evil[4]    = {0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU};
+    hid_t       fapl       = H5I_INVALID_HID;
+    hid_t       fid        = H5I_INVALID_HID;
+    hid_t       sid        = H5I_INVALID_HID;
+    hid_t       dcpl1      = H5I_INVALID_HID;
+    hid_t       dcpl2      = H5I_INVALID_HID;
+    hid_t       d1         = H5I_INVALID_HID;
+    hid_t       d2         = H5I_INVALID_HID;
+    herr_t      st;
+
+    TESTING("H5Dwrite_chunk rejects offset == curr_dims");
+
+    for (unsigned i = 0; i < 8; i++)
+        victim_init[i] = 0xCAFEBABEU;
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 ||
+        H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, dims)) < 0 || (dcpl1 = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+        (dcpl2 = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl1, 1, cdims) < 0 || H5Pset_alloc_time(dcpl1, H5D_ALLOC_TIME_EARLY) < 0 ||
+        H5Pset_alloc_time(dcpl2, H5D_ALLOC_TIME_EARLY) < 0)
+        TEST_ERROR;
+    if ((d1 = H5Dcreate2(fid, "d_none", H5T_NATIVE_UINT32, sid, H5P_DEFAULT, dcpl1, H5P_DEFAULT)) < 0 ||
+        (d2 = H5Dcreate2(fid, "d_victim", H5T_NATIVE_UINT32, sid, H5P_DEFAULT, dcpl2, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(d2, H5T_NATIVE_UINT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, victim_init) < 0 || H5Dflush(d2) < 0)
+        TEST_ERROR;
+
+    H5E_BEGIN_TRY
+    {
+        st = H5Dwrite_chunk(d1, H5P_DEFAULT, 0, oob_off, sizeof(evil), evil);
+    }
+    H5E_END_TRY
+    if (st >= 0)
+        TEST_ERROR;
+
+    memset(victim_read, 0, sizeof(victim_read));
+    if (H5Dread(d2, H5T_NATIVE_UINT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, victim_read) < 0)
+        TEST_ERROR;
+    if (victim_read[0] != 0xCAFEBABEU)
+        TEST_ERROR;
+
+    if (H5Dclose(d2) < 0 || H5Dclose(d1) < 0 || H5Pclose(dcpl2) < 0 || H5Pclose(dcpl1) < 0 ||
+        H5Sclose(sid) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Fdelete(fname, fapl);
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(d2);
+        H5Dclose(d1);
+        H5Pclose(dcpl2);
+        H5Pclose(dcpl1);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fdelete(fname, fapl);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_threaded_chunk_read_err_cleanup(void)
+{
+#if defined(H5_HAVE_THREADS) && defined(H5_HAVE_FILTER_DEFLATE)
+    const char *fname     = "direct_chunk_thr_read_err.h5";
+    hsize_t     dims[1]   = {4096};
+    hsize_t     cdims[1]  = {2048};
+    hsize_t     s0[1]     = {0};
+    hsize_t     c0[1]     = {2048};
+    hsize_t     start[1]  = {1};
+    hsize_t     count[1]  = {4094};
+    hsize_t     rcount[1] = {10};
+    float       fill_val  = 1.0e38f;
+    float      *wbuf      = NULL;
+    int        *rbuf      = NULL;
+    float       fbuf[10];
+    hid_t       fid  = H5I_INVALID_HID;
+    hid_t       sid  = H5I_INVALID_HID;
+    hid_t       dcpl = H5I_INVALID_HID;
+    hid_t       did  = H5I_INVALID_HID;
+    hid_t       msp0 = H5I_INVALID_HID;
+    hid_t       msp  = H5I_INVALID_HID;
+    hid_t       rmsp = H5I_INVALID_HID;
+    hid_t       dxpl = H5I_INVALID_HID;
+    herr_t      st;
+
+    TESTING("threaded chunk read evicts deferred rdcc entries on error");
+
+    if (H5TSset_internal_threads(2) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 || H5Pset_deflate(dcpl, 6) < 0 ||
+        H5Pset_fill_value(dcpl, H5T_NATIVE_FLOAT, &fill_val) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "d", H5T_IEEE_F32LE, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, s0, NULL, c0, NULL) < 0 ||
+        (msp0 = H5Screate_simple(1, c0, NULL)) < 0)
+        TEST_ERROR;
+    if (NULL == (wbuf = (float *)malloc(2048 * sizeof(float))))
+        TEST_ERROR;
+    for (int i = 0; i < 2048; i++)
+        wbuf[i] = (float)(i + 1);
+    if (H5Dwrite(did, H5T_NATIVE_FLOAT, msp0, sid, H5P_DEFAULT, wbuf) < 0 || H5Dclose(did) < 0)
+        TEST_ERROR;
+    did = H5I_INVALID_HID;
+
+    if ((did = H5Dopen2(fid, "d", H5P_DEFAULT)) < 0 || (dxpl = H5Pcreate(H5P_DATASET_XFER)) < 0 ||
+        H5Pset_type_conv_cb(dxpl, thread_read_abort_cb, NULL) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL) < 0 ||
+        (msp = H5Screate_simple(1, count, NULL)) < 0)
+        TEST_ERROR;
+    if (NULL == (rbuf = (int *)calloc(4096, sizeof(int))))
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        st = H5Dread(did, H5T_NATIVE_INT, msp, sid, dxpl, rbuf);
+    }
+    H5E_END_TRY
+    if (st >= 0)
+        TEST_ERROR;
+
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, rcount, NULL) < 0 ||
+        (rmsp = H5Screate_simple(1, rcount, NULL)) < 0)
+        TEST_ERROR;
+    memset(fbuf, 0, sizeof(fbuf));
+    if (H5Dread(did, H5T_NATIVE_FLOAT, rmsp, sid, H5P_DEFAULT, fbuf) < 0)
+        TEST_ERROR;
+    if (fabsf(fbuf[0] - 2.0f) > 1e-6f)
+        TEST_ERROR;
+
+    free(wbuf);
+    free(rbuf);
+    if (H5Sclose(rmsp) < 0 || H5Sclose(msp) < 0 || H5Pclose(dxpl) < 0 || H5Sclose(msp0) < 0 ||
+        H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Fdelete(fname, H5P_DEFAULT);
+    H5TSset_internal_threads(0);
+
+    PASSED();
+    return 0;
+
+error:
+    free(wbuf);
+    free(rbuf);
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(rmsp);
+        H5Sclose(msp);
+        H5Pclose(dxpl);
+        H5Sclose(msp0);
+        H5Dclose(did);
+        H5Pclose(dcpl);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fdelete(fname, H5P_DEFAULT);
+        H5TSset_internal_threads(0);
+    }
+    H5E_END_TRY
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 /*-------------------------------------------------------------------------
  * Function:    Main function
  *
@@ -3022,6 +3305,10 @@ main(void)
 
     if (H5Fclose(file_id) < 0)
         goto error;
+
+    nerrors += test_direct_write_filter_mask_update();
+    nerrors += test_direct_chunk_oob_offset();
+    nerrors += test_threaded_chunk_read_err_cleanup();
 
     /* check for errors */
     if (nerrors)

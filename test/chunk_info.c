@@ -2455,6 +2455,109 @@ error:
     return 1;
 } /* test_chunk_address_with_userblock() */
 
+static int
+test_earray_unlim_dim_gt_zero(void)
+{
+    const char *fn1        = "chunk_info_ea_unlim1.h5";
+    const char *fn2        = "chunk_info_ea_unlim1_copy.h5";
+    hsize_t     dims[2]    = {4, 6};
+    hsize_t     maxdims[2] = {4, H5S_UNLIMITED};
+    hsize_t     cdims[2]   = {2, 2};
+    int         wdata[4][6];
+    int         rdata[4][6];
+    hsize_t     off[2]     = {0, 0};
+    unsigned    fmask      = 0;
+    haddr_t     addr       = 0;
+    hsize_t     sz         = 0;
+    hid_t       fapl       = H5I_INVALID_HID;
+    hid_t       f1         = H5I_INVALID_HID;
+    hid_t       f2         = H5I_INVALID_HID;
+    hid_t       sid        = H5I_INVALID_HID;
+    hid_t       dcpl       = H5I_INVALID_HID;
+    hid_t       d1         = H5I_INVALID_HID;
+    hid_t       d2         = H5I_INVALID_HID;
+
+    TESTING("Extensible Array chunk queries, H5Ocopy, and H5Dformat_convert with unlim_dim > 0");
+
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 6; c++)
+            wdata[r][c] = (r + 1) * 100 + (c + 1);
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 ||
+        H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0)
+        TEST_ERROR;
+    if ((f1 = H5Fcreate(fn1, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(2, dims, maxdims)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+        H5Pset_chunk(dcpl, 2, cdims) < 0)
+        TEST_ERROR;
+    if ((d1 = H5Dcreate2(f1, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(d1, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata) < 0)
+        TEST_ERROR;
+
+    /* Copy while d1 is open with dirty cached chunks */
+    if ((f2 = H5Fcreate(fn2, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if (H5Ocopy(f1, "dset", f2, "dset_copy", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if ((d2 = H5Dopen2(f2, "dset_copy", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    memset(rdata, 0, sizeof(rdata));
+    if (H5Dread(d2, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    if (memcmp(wdata, rdata, sizeof(wdata)) != 0)
+        TEST_ERROR;
+    if (H5Dclose(d2) < 0 || H5Fclose(f2) < 0)
+        TEST_ERROR;
+    d2 = f2 = H5I_INVALID_HID;
+
+    /* Flush and check all 6 chunk offsets are in-bounds for dims=(4,6) */
+    if (H5Dflush(d1) < 0)
+        TEST_ERROR;
+    for (hsize_t idx = 0; idx < 6; idx++) {
+        if (H5Dget_chunk_info(d1, sid, idx, off, &fmask, &addr, &sz) < 0)
+            TEST_ERROR;
+        if (off[0] >= dims[0] || off[1] >= dims[1])
+            TEST_ERROR;
+    }
+
+    /* H5Dformat_convert must preserve dataset data intact */
+    if (H5Dformat_convert(d1) < 0)
+        TEST_ERROR;
+    memset(rdata, 0, sizeof(rdata));
+    if (H5Dread(d1, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    if (memcmp(wdata, rdata, sizeof(wdata)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(d1) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sid) < 0 || H5Fclose(f1) < 0)
+        TEST_ERROR;
+    H5Fdelete(fn1, fapl);
+    H5Fdelete(fn2, fapl);
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(d2);
+        H5Fclose(f2);
+        H5Dclose(d1);
+        H5Pclose(dcpl);
+        H5Sclose(sid);
+        H5Fclose(f1);
+        H5Fdelete(fn1, fapl);
+        H5Fdelete(fn2, fapl);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -2489,6 +2592,9 @@ main(void)
 
     /* Test that chunk addresses are correct when files have a userblock */
     nerrors += test_chunk_address_with_userblock(fapl);
+
+    /* Test Extensible Array with unlim_dim > 0 */
+    nerrors += test_earray_unlim_dim_gt_zero();
 
     if (nerrors)
         goto error;

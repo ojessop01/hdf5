@@ -2673,6 +2673,107 @@ error:
     return nerrors;
 }
 
+static int
+test_fill_vlen_sel_none(void)
+{
+    hsize_t     dims[1]  = {4};
+    const char *fill_val = "hello";
+    char       *buf[4]   = {NULL, NULL, NULL, NULL};
+    hid_t       vstr     = H5I_INVALID_HID;
+    hid_t       sid      = H5I_INVALID_HID;
+
+    TESTING("H5Dfill with VLEN datatype and H5S_SEL_NONE selection");
+
+    if ((vstr = H5Tcopy(H5T_C_S1)) < 0 || H5Tset_size(vstr, H5T_VARIABLE) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0 || H5Sselect_none(sid) < 0)
+        TEST_ERROR;
+    if (H5Dfill(&fill_val, vstr, buf, vstr, sid) < 0)
+        TEST_ERROR;
+    if (H5Sclose(sid) < 0 || H5Tclose(vstr) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(sid);
+        H5Tclose(vstr);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_scatgath_zero_pieces_read(hid_t fapl)
+{
+    const char *fname    = "fillval_scatgath_zero_pieces.h5";
+    hsize_t     dims[1]  = {16};
+    hsize_t     cdims[1] = {8};
+    hsize_t     start1[1] = {8};
+    hsize_t     start0[1] = {0};
+    hsize_t     count[1]  = {8};
+    float       wbuf[8]   = {1, 2, 3, 4, 5, 6, 7, 8};
+    double      rbuf[8]   = {9, 9, 9, 9, 9, 9, 9, 9};
+    hid_t       fid       = H5I_INVALID_HID;
+    hid_t       sid       = H5I_INVALID_HID;
+    hid_t       msp       = H5I_INVALID_HID;
+    hid_t       dcpl      = H5I_INVALID_HID;
+    hid_t       dapl      = H5I_INVALID_HID;
+    hid_t       dxpl      = H5I_INVALID_HID;
+    hid_t       did       = H5I_INVALID_HID;
+
+    TESTING("selection I/O read of unallocated chunk with type conversion (zero pieces)");
+
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0 || (msp = H5Screate_simple(1, count, NULL)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_chunk(dcpl, 1, cdims) < 0)
+        TEST_ERROR;
+    if ((dapl = H5Pcreate(H5P_DATASET_ACCESS)) < 0 || H5Pset_chunk_cache(dapl, 0, 0, 0) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "d", H5T_IEEE_F32LE, sid, H5P_DEFAULT, dcpl, dapl)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, start1, NULL, count, NULL) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_FLOAT, msp, sid, H5P_DEFAULT, wbuf) < 0 || H5Dflush(did) < 0)
+        TEST_ERROR;
+
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, start0, NULL, count, NULL) < 0 ||
+        (dxpl = H5Pcreate(H5P_DATASET_XFER)) < 0 || H5Pset_selection_io(dxpl, H5D_SELECTION_IO_MODE_ON) < 0)
+        TEST_ERROR;
+    if (H5Dread(did, H5T_NATIVE_DOUBLE, msp, sid, dxpl, rbuf) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 8; i++)
+        if (fabs(rbuf[i]) > 1e-12)
+            TEST_ERROR;
+
+    if (H5Pclose(dxpl) < 0 || H5Dclose(did) < 0 || H5Pclose(dapl) < 0 || H5Pclose(dcpl) < 0 ||
+        H5Sclose(msp) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Fdelete(fname, fapl);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dxpl);
+        H5Dclose(did);
+        H5Pclose(dapl);
+        H5Pclose(dcpl);
+        H5Sclose(msp);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fdelete(fname, fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -2772,6 +2873,9 @@ main(int argc, char *argv[])
 
     /* Verify symbol table messages are cached */
     nerrors += (h5_verify_cached_stabs(FILENAME, fapl) < 0 ? 1 : 0);
+
+    nerrors += test_scatgath_zero_pieces_read(fapl);
+    nerrors += test_fill_vlen_sel_none();
 
     if (nerrors)
         goto error;
