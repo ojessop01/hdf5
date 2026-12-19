@@ -15,6 +15,9 @@
  */
 
 #include "testpar.h"
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/mman.h>
+#endif
 
 #ifdef H5_HAVE_SUBFILING_VFD
 #include "H5FDsubfiling.h"
@@ -6187,6 +6190,187 @@ test_selection_io(int mpi_rank, int mpi_size)
 } /* test_selection_io() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_mpio_eof_and_2gb_vec_regressions()
+ *
+ * Purpose:     Regression tests for H5FDmpio.c:
+ *              - MPIO-3: collective H5FD__mpio_read_selection past EOF
+ *                must not clobber unselected memory in strided selections
+ *              - MPIO-1: independent H5FD__mpio_read_vector must reset
+ *                buf_type to MPI_BYTE after a >2 GiB entry
+ *              - MPIO-2: collective H5FD__mpio_read_vector past EOF with
+ *                compressed s_sizes array
+ *-------------------------------------------------------------------------
+ */
+static void
+test_mpio_eof_and_2gb_vec_regressions(int mpi_rank)
+{
+    hid_t fapl = H5I_INVALID_HID;
+    hid_t dxpl = H5I_INVALID_HID;
+
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY((fapl >= 0), "H5Pcreate fapl");
+    VRFY((H5Pset_fapl_mpio(fapl, comm, info) >= 0), "H5Pset_fapl_mpio");
+    dxpl = H5Pcreate(H5P_DATASET_XFER);
+    VRFY((dxpl >= 0), "H5Pcreate dxpl");
+
+    /* 1. MPIO-3: collective strided H5Dread past physical EOF */
+    {
+        const char *fn       = "t_vfd_mpio_sel_eof_reg.h5";
+        hsize_t     fdims[1] = {1024}, mdims[1] = {16};
+        hsize_t     s0[1] = {0}, c4[1] = {4}, c8[1] = {8};
+        hsize_t     ms[1] = {1}, mstr[1] = {2}, mc[1] = {8}, mb[1] = {1};
+        int         w[4] = {11, 22, 33, 44};
+        int         mem[16];
+        hid_t       fid, dcpl, fsp, did, ms1, msp;
+        bool        ok = true;
+
+        if (mpi_rank == 0)
+            TESTING("MPIO collective selection read past EOF preserves unselected memory");
+
+        VRFY((H5Pset_dxpl_mpio(dxpl, H5FD_MPIO_COLLECTIVE) >= 0), "H5Pset_dxpl_mpio coll");
+        fid  = H5Fcreate(fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+        dcpl = H5Pcreate(H5P_DATASET_CREATE);
+        VRFY((fid >= 0 && dcpl >= 0), "create file/dcpl");
+        VRFY((H5Pset_alloc_time(dcpl, H5D_ALLOC_TIME_LATE) >= 0), "alloc_time");
+        VRFY((H5Pset_fill_time(dcpl, H5D_FILL_TIME_NEVER) >= 0), "fill_time");
+        fsp = H5Screate_simple(1, fdims, NULL);
+        did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, fsp, H5P_DEFAULT, dcpl, H5P_DEFAULT);
+        VRFY((fsp >= 0 && did >= 0), "create dset");
+
+        ms1 = H5Screate_simple(1, c4, NULL);
+        VRFY((H5Sselect_hyperslab(fsp, H5S_SELECT_SET, s0, NULL, c4, NULL) >= 0), "select 4");
+        VRFY((H5Dwrite(did, H5T_NATIVE_INT, ms1, fsp, dxpl, w) >= 0), "write 4");
+        VRFY((H5Sclose(ms1) >= 0), "close ms1");
+
+        VRFY((H5Sselect_hyperslab(fsp, H5S_SELECT_SET, s0, NULL, c8, NULL) >= 0), "select 8");
+        msp = H5Screate_simple(1, mdims, NULL);
+        VRFY((H5Sselect_hyperslab(msp, H5S_SELECT_SET, ms, mstr, mc, mb) >= 0), "select strided");
+        for (int i = 0; i < 16; i++)
+            mem[i] = 0x77777777;
+        VRFY((H5Dread(did, H5T_NATIVE_INT, msp, fsp, dxpl, mem) >= 0), "strided read past EOF");
+
+        for (int i = 0; i < 16; i += 2)
+            if (mem[i] != 0x77777777)
+                ok = false;
+        if (mem[1] != 11 || mem[7] != 44 || mem[9] != 0 || mem[11] != 0 || mem[13] != 0 || mem[15] != 0)
+            ok = false;
+        if (!ok) {
+            nerrors++;
+            if (mpi_rank == 0)
+                H5_FAILED();
+        }
+        else if (mpi_rank == 0)
+            PASSED();
+
+        VRFY((H5Sclose(msp) >= 0 && H5Dclose(did) >= 0 && H5Sclose(fsp) >= 0 && H5Pclose(dcpl) >= 0 &&
+              H5Fclose(fid) >= 0),
+             "cleanup MPIO-3");
+        MPI_Barrier(comm);
+        if (mpi_rank == 0)
+            HDremove(fn);
+        MPI_Barrier(comm);
+    }
+
+#if defined(__linux__) || defined(__APPLE__)
+    /* 2. MPIO-1: independent H5FDread_vector >2 GiB entry followed by 16-byte entry */
+    {
+        const char   *fn     = "t_vfd_mpio_indep_2gb_reg.h5";
+        size_t        big_sz = (size_t)1 << 31;
+        unsigned char init[64], small_buf[64];
+        H5FD_mem_t    types[2] = {H5FD_MEM_DRAW, H5FD_MEM_DRAW};
+        haddr_t       addrs[2] = {32, 0};
+        size_t        sizes[2] = {big_sz, 16};
+        void         *big_buf  = MAP_FAILED;
+        void         *bufs[2];
+        H5FD_t       *lf = NULL;
+        herr_t        st;
+
+        if (mpi_rank == 0)
+            TESTING("MPIO independent vector read resets buf_type after >2 GiB entry");
+
+        VRFY((H5Pset_dxpl_mpio(dxpl, H5FD_MPIO_INDEPENDENT) >= 0), "H5Pset_dxpl_mpio indep");
+        lf = H5FDopen(fn, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl, HADDR_UNDEF);
+        VRFY((lf != NULL), "H5FDopen indep 2gb");
+        VRFY((H5FDset_eoa(lf, H5FD_MEM_DRAW, (haddr_t)big_sz + 1024) >= 0), "H5FDset_eoa");
+        memset(init, 0xAA, sizeof(init));
+        if (mpi_rank == 0)
+            VRFY((H5FDwrite(lf, H5FD_MEM_DRAW, dxpl, (haddr_t)0, sizeof(init), init) >= 0), "write 64B");
+        MPI_Barrier(comm);
+
+        big_buf = mmap(NULL, big_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (big_buf != MAP_FAILED) {
+            memset(small_buf, 0x55, sizeof(small_buf));
+            bufs[0] = big_buf;
+            bufs[1] = small_buf;
+            H5E_BEGIN_TRY
+            {
+                st = H5FDread_vector(lf, dxpl, 2, types, addrs, sizes, bufs);
+            }
+            H5E_END_TRY
+            if (st < 0 || small_buf[0] != 0xAA || small_buf[16] != 0x55) {
+                nerrors++;
+                if (mpi_rank == 0)
+                    H5_FAILED();
+            }
+            else if (mpi_rank == 0)
+                PASSED();
+            munmap(big_buf, big_sz);
+        }
+        else if (mpi_rank == 0)
+            SKIPPED();
+
+        VRFY((H5FDclose(lf) >= 0), "H5FDclose indep 2gb");
+        MPI_Barrier(comm);
+        if (mpi_rank == 0)
+            HDremove(fn);
+        MPI_Barrier(comm);
+    }
+#endif
+
+    /* 3. MPIO-2: collective H5FDread_vector past physical EOF with compressed sizes */
+    {
+        const char   *fn       = "t_vfd_mpio_vec_eof_reg.h5";
+        H5FD_mem_t    types[3] = {H5FD_MEM_DRAW, H5FD_MEM_NOLIST, H5FD_MEM_NOLIST};
+        haddr_t       addrs[3] = {0, 128, 256};
+        size_t        sizes[3] = {64, 0, 0};
+        unsigned char init[64], b0[64], b1[64], b2[64];
+        void         *bufs[3] = {b0, b1, b2};
+        H5FD_t       *lf      = NULL;
+        herr_t        st;
+
+        if (mpi_rank == 0)
+            TESTING("MPIO collective vector read past EOF with compressed sizes");
+
+        VRFY((H5Pset_dxpl_mpio(dxpl, H5FD_MPIO_COLLECTIVE) >= 0), "H5Pset_dxpl_mpio coll");
+        lf = H5FDopen(fn, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl, HADDR_UNDEF);
+        VRFY((lf != NULL), "H5FDopen vec eof");
+        VRFY((H5FDset_eoa(lf, H5FD_MEM_DRAW, (haddr_t)1024) >= 0), "H5FDset_eoa");
+        memset(init, 0xAB, sizeof(init));
+        VRFY((H5FDwrite(lf, H5FD_MEM_DRAW, dxpl, (haddr_t)0, sizeof(init), init) >= 0), "H5FDwrite 64B");
+        memset(b0, 0x55, sizeof(b0));
+        memset(b1, 0x55, sizeof(b1));
+        memset(b2, 0x55, sizeof(b2));
+
+        st = H5FDread_vector(lf, dxpl, 3, types, addrs, sizes, bufs);
+        if (st < 0 || b0[0] != 0xAB || b1[0] != 0 || b2[0] != 0) {
+            nerrors++;
+            if (mpi_rank == 0)
+                H5_FAILED();
+        }
+        else if (mpi_rank == 0)
+            PASSED();
+
+        VRFY((H5FDclose(lf) >= 0), "H5FDclose vec eof");
+        MPI_Barrier(comm);
+        if (mpi_rank == 0)
+            HDremove(fn);
+        MPI_Barrier(comm);
+    }
+
+    VRFY((H5Pclose(dxpl) >= 0 && H5Pclose(fapl) >= 0), "close dxpl/fapl");
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Run parallel VFD tests.
@@ -6249,6 +6433,9 @@ main(int argc, char **argv)
 
     MPI_Barrier(comm);
 
+    test_mpio_eof_and_2gb_vec_regressions(mpi_rank);
+    MPI_Barrier(comm);
+
     if (mpi_rank == 0)
         printf("\n --- TESTING MPIO VFD: selection I/O --- \n");
 
@@ -6279,6 +6466,9 @@ main(int argc, char **argv)
     HDsetenv("H5FD_SUBFILING_STRIPE_SIZE", "", 1);
     HDsetenv("H5FD_SUBFILING_CONFIG_FILE_PREFIX", "", 1);
 
+    MPI_Barrier(comm);
+
+    test_mpio_eof_and_2gb_vec_regressions(mpi_rank);
     MPI_Barrier(comm);
 
     if (mpi_rank == 0)

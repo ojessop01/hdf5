@@ -2189,10 +2189,12 @@ H5FD__mpio_read_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t cou
         HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "can't get MPI-I/O transfer mode");
 
     if (xfer_mode == H5FD_MPIO_COLLECTIVE) {
+        uint32_t s_sizes_len = 0;
+
         /* Build MPI types, etc. */
         if (H5FD__mpio_vector_build_types(count, types, addrs, sizes, (H5_flexible_const_ptr_t *)bufs,
-                                          &s_addrs, &s_sizes, NULL, (H5_flexible_const_ptr_t **)&s_bufs,
-                                          &vector_was_sorted, &mpi_off,
+                                          &s_addrs, &s_sizes, &s_sizes_len,
+                                          (H5_flexible_const_ptr_t **)&s_bufs, &vector_was_sorted, &mpi_off,
                                           (H5_flexible_const_ptr_t *)&mpi_bufs_base, &size_i, &buf_type,
                                           &buf_type_created, &file_type, &file_type_created, &unused) < 0)
             HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "can't build MPI datatypes for I/O");
@@ -2317,12 +2319,17 @@ H5FD__mpio_read_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t cou
             i = (int)count - 1;
 
             /* Iterate over sorted array in reverse, filling in zeroes to
-             * sections of the buffers that were not read to */
+             * sections of the buffers that were not read to.
+             * s_sizes may be compressed (length s_sizes_len <= count). */
             do {
-                assert(i >= 0);
+                size_t cur_size;
 
-                io_size    = MIN(n, (MPI_Count)s_sizes[i]);
-                bytes_read = (MPI_Count)s_sizes[i] - io_size;
+                assert(i >= 0);
+                assert(s_sizes_len > 0);
+                cur_size = s_sizes[MIN((uint32_t)i, s_sizes_len - 1)];
+
+                io_size    = MIN(n, (MPI_Count)cur_size);
+                bytes_read = (MPI_Count)cur_size - io_size;
                 assert(bytes_read >= 0);
 
                 memset((char *)s_bufs[i] + bytes_read, 0, (size_t)io_size);
@@ -2424,6 +2431,14 @@ H5FD__mpio_read_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t cou
             else {
                 /* Read is past the max address, fill in zeroes */
                 memset((char *)bufs[i], 0, size);
+            }
+
+            /* Release per-entry derived datatype so subsequent entries use MPI_BYTE */
+            if (buf_type_created) {
+                if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&buf_type)))
+                    HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                buf_type         = MPI_BYTE;
+                buf_type_created = false;
             }
         }
     }
@@ -2719,6 +2734,14 @@ H5FD__mpio_write_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t co
             /* Check if this is the highest address written to so far */
             if (addrs[i] + size > max_addr)
                 max_addr = addrs[i] + size;
+
+            /* Release per-entry derived datatype so subsequent entries use MPI_BYTE */
+            if (buf_type_created) {
+                if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&buf_type)))
+                    HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                buf_type         = MPI_BYTE;
+                buf_type_created = false;
+            }
         }
     }
 
@@ -3286,10 +3309,74 @@ H5FD__mpio_read_selection(H5FD_t *_file, H5FD_mem_t type, hid_t H5_ATTR_UNUSED d
 #endif
 
         /*
-         * This gives us zeroes beyond end of physical MPI file.
+         * Zero only the unread selected bytes beyond end of physical MPI file
+         * across all pieces without clobbering unselected memory or overflowing bufs[0].
          */
-        if ((n = (io_size - bytes_read)) > 0)
-            memset((char *)bufs[0] + bytes_read, 0, (size_t)n);
+        if ((n = (io_size - bytes_read)) > 0) {
+            MPI_Count       bytes_to_skip = bytes_read;
+            size_t          cur_elmt_size = 0;
+            void           *cur_buf       = NULL;
+            H5S_sel_iter_t *mem_iter      = NULL;
+            hsize_t         off[128];
+            size_t          len[128];
+
+            if (NULL == (mem_iter = (H5S_sel_iter_t *)H5MM_calloc(sizeof(H5S_sel_iter_t))))
+                HGOTO_ERROR(H5E_VFL, H5E_CANTALLOC, FAIL, "can't allocate selection iterator");
+
+            for (i = 0; i < count; i++) {
+                hssize_t  snpoints;
+                MPI_Count piece_bytes;
+
+                if (s_element_sizes[i] != 0)
+                    cur_elmt_size = s_element_sizes[i];
+                if (s_bufs[i].vp != NULL)
+                    cur_buf = s_bufs[i].vp;
+
+                snpoints    = (hssize_t)H5S_GET_SELECT_NPOINTS(s_mem_spaces[i]);
+                piece_bytes = (MPI_Count)snpoints * (MPI_Count)cur_elmt_size;
+                if (bytes_to_skip >= piece_bytes) {
+                    bytes_to_skip -= piece_bytes;
+                    continue;
+                }
+
+                if (H5S_select_iter_init(mem_iter, s_mem_spaces[i], cur_elmt_size, 0) < 0) {
+                    mem_iter = H5MM_xfree(mem_iter);
+                    HGOTO_ERROR(H5E_VFL, H5E_CANTINIT, FAIL,
+                                "unable to initialize memory selection iterator");
+                }
+
+                {
+                    size_t nelem_left = (size_t)snpoints;
+                    while (nelem_left > 0) {
+                        size_t nseq = 0, nelem = 0, s;
+
+                        if (H5S_SELECT_ITER_GET_SEQ_LIST(mem_iter, 128, nelem_left, &nseq, &nelem, off, len) <
+                            0) {
+                            (void)H5S_SELECT_ITER_RELEASE(mem_iter);
+                            mem_iter = H5MM_xfree(mem_iter);
+                            HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "sequence length generation failed");
+                        }
+                        for (s = 0; s < nseq; s++) {
+                            if (bytes_to_skip >= (MPI_Count)len[s]) {
+                                bytes_to_skip -= (MPI_Count)len[s];
+                            }
+                            else {
+                                memset((char *)cur_buf + off[s] + (size_t)bytes_to_skip, 0,
+                                       len[s] - (size_t)bytes_to_skip);
+                                bytes_to_skip = 0;
+                            }
+                        }
+                        nelem_left -= nelem;
+                    }
+                }
+
+                if (H5S_SELECT_ITER_RELEASE(mem_iter) < 0) {
+                    mem_iter = H5MM_xfree(mem_iter);
+                    HGOTO_ERROR(H5E_VFL, H5E_CANTFREE, FAIL, "unable to release selection iterator");
+                }
+            }
+            mem_iter = H5MM_xfree(mem_iter);
+        }
 
     } /* end if */
     else {
