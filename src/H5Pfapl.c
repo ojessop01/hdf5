@@ -1267,9 +1267,15 @@ H5P_set_driver_by_name(H5P_genplist_t *plist, const char *driver_name, const cha
         HGOTO_ERROR(H5E_PLIST, H5E_CANTSET, FAIL, "can't set driver info");
 
 done:
-    if (ret_value < 0) {
-        if (new_driver_id >= 0 && H5I_dec_app_ref(new_driver_id) < 0)
-            HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+    if (new_driver_id >= 0) {
+        if (app_ref) {
+            if (H5I_dec_app_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
+        else {
+            if (H5I_dec_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
     }
 
     FUNC_LEAVE_NOAPI(ret_value)
@@ -1354,9 +1360,15 @@ H5P_set_driver_by_value(H5P_genplist_t *plist, H5FD_class_value_t driver_value, 
         HGOTO_ERROR(H5E_PLIST, H5E_CANTSET, FAIL, "can't set driver info");
 
 done:
-    if (ret_value < 0) {
-        if (new_driver_id >= 0 && H5I_dec_app_ref(new_driver_id) < 0)
-            HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+    if (new_driver_id >= 0) {
+        if (app_ref) {
+            if (H5I_dec_app_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
+        else {
+            if (H5I_dec_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
     }
 
     FUNC_LEAVE_NOAPI(ret_value)
@@ -3792,7 +3804,7 @@ H5P__facc_file_image_info_cmp(const void *_info1, const void *_info2, size_t H5_
     if (info1->buffer == NULL && info2->buffer != NULL)
         HGOTO_DONE(1);
     if (info1->buffer != NULL && info2->buffer != NULL)
-        ret_value = memcmp(info1->buffer, info2->buffer, size);
+        ret_value = memcmp(info1->buffer, info2->buffer, info1->size);
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
@@ -4689,13 +4701,18 @@ H5Pget_mdc_log_options(hid_t plist_id, bool *is_enabled /*out*/, char *location 
             HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't get start_on_access flag");
 
     /* Get the location */
+    if (location && !location_size)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "location_size cannot be NULL when location is non-NULL");
     if (location || location_size)
         if (H5P_get(plist, H5F_ACS_MDC_LOG_LOCATION_NAME, &location_ptr) < 0)
             HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't get log location");
 
     /* Copy log location to output buffer */
-    if (location_ptr && location)
-        H5MM_memcpy(location, location_ptr, *location_size);
+    if (location_ptr && location && *location_size > 0) {
+        size_t copy_len = MIN(strlen(location_ptr), *location_size - 1);
+        H5MM_memcpy(location, location_ptr, copy_len);
+        location[copy_len] = '\0';
+    }
 
     /* Get location size, including terminating NULL */
     if (location_size) {

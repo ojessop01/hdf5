@@ -1316,6 +1316,67 @@ error:
     return 1;
 } /* test_get_file_image_error_rejection() */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_file_image_cmp_bounds
+ *
+ * Purpose:     Verify H5P__facc_file_image_info_cmp compares info1->size
+ *              bytes rather than sizeof(H5FD_file_image_info_t) (P-10).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_file_image_cmp_bounds(void)
+{
+    unsigned char img1[256], img2[256];
+    unsigned char small1[16], small2[16];
+    hid_t         f1 = H5I_INVALID_HID, f2 = H5I_INVALID_HID;
+    htri_t        eq;
+
+    TESTING("file image FAPL comparison uses actual image size");
+
+    /* Images > sizeof(H5FD_file_image_info_t) differing past byte 72 */
+    memset(img1, 0x11, sizeof(img1));
+    memset(img2, 0x11, sizeof(img2));
+    img2[100] = 0x99;
+
+    f1 = H5Pcreate(H5P_FILE_ACCESS);
+    VERIFY(f1 >= 0, "H5Pcreate(f1) failed");
+    f2 = H5Pcreate(H5P_FILE_ACCESS);
+    VERIFY(f2 >= 0, "H5Pcreate(f2) failed");
+    VERIFY(H5Pset_file_image(f1, img1, sizeof(img1)) >= 0, "H5Pset_file_image(f1) failed");
+    VERIFY(H5Pset_file_image(f2, img2, sizeof(img2)) >= 0, "H5Pset_file_image(f2) failed");
+    eq = H5Pequal(f1, f2);
+    VERIFY(eq == 0, "H5Pequal ignored file image bytes past sizeof(H5FD_file_image_info_t)");
+    VERIFY(H5Pclose(f1) >= 0, "H5Pclose(f1) failed");
+    VERIFY(H5Pclose(f2) >= 0, "H5Pclose(f2) failed");
+    f1 = f2 = H5I_INVALID_HID;
+
+    /* Images < sizeof(H5FD_file_image_info_t) must not over-read heap buffers */
+    memset(small1, 0x22, sizeof(small1));
+    memset(small2, 0x22, sizeof(small2));
+    f1 = H5Pcreate(H5P_FILE_ACCESS);
+    VERIFY(f1 >= 0, "H5Pcreate(f1) failed");
+    f2 = H5Pcreate(H5P_FILE_ACCESS);
+    VERIFY(f2 >= 0, "H5Pcreate(f2) failed");
+    VERIFY(H5Pset_file_image(f1, small1, sizeof(small1)) >= 0, "H5Pset_file_image(small1) failed");
+    VERIFY(H5Pset_file_image(f2, small2, sizeof(small2)) >= 0, "H5Pset_file_image(small2) failed");
+    eq = H5Pequal(f1, f2);
+    VERIFY(eq == 1, "H5Pequal failed on identical small file images");
+    VERIFY(H5Pclose(f1) >= 0, "H5Pclose(f1) failed");
+    VERIFY(H5Pclose(f2) >= 0, "H5Pclose(f2) failed");
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(f1);
+        H5Pclose(f2);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 int
 main(void)
 {
@@ -1329,6 +1390,7 @@ main(void)
 
     printf("Testing File Image Functionality.\n");
 
+    errors += test_file_image_cmp_bounds();
     errors += test_properties();
     errors += test_callbacks();
 

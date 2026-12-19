@@ -298,7 +298,7 @@ H5P__encode_uint64_t(const void *value, void **_pp, size_t *size)
         *(*pp)++ = (uint8_t)sizeof(uint64_t);
 
         /* Encode the value */
-        UINT64ENCODE(*pp, *(const unsigned *)value);
+        UINT64ENCODE(*pp, *(const uint64_t *)value);
     } /* end if */
 
     /* Set size needed for encoding */

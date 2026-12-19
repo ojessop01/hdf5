@@ -149,6 +149,68 @@ error:
 } /* test_logging_api() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_mdc_log_options_bounds
+ *
+ * Purpose:     Verify H5Pget_mdc_log_options() bounds its copy by the
+ *              stored location string length (preventing heap over-read)
+ *              and rejects non-NULL location with NULL location_size (P-13).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_mdc_log_options_bounds(void)
+{
+    hid_t  fapl = H5I_INVALID_HID;
+    bool   en = false, so = false;
+    char   buf[256];
+    size_t sz = sizeof(buf);
+    herr_t ret;
+
+    TESTING("H5Pget_mdc_log_options bounds copy length and validates location_size");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_mdc_log_options(fapl, true, "a.log", false) < 0)
+        TEST_ERROR;
+
+    /* Buffer larger than stored path must not over-read location_ptr */
+    memset(buf, 0x55, sizeof(buf));
+    if (H5Pget_mdc_log_options(fapl, &en, buf, &sz, &so) < 0)
+        TEST_ERROR;
+    if (!en || so || strcmp(buf, "a.log") != 0 || sz != strlen("a.log") + 1)
+        TEST_ERROR;
+
+    /* Truncating buffer must copy safely and NUL-terminate */
+    sz = 3;
+    if (H5Pget_mdc_log_options(fapl, &en, buf, &sz, &so) < 0)
+        TEST_ERROR;
+    if (strcmp(buf, "a.") != 0 || sz != strlen("a.log") + 1)
+        TEST_ERROR;
+
+    /* Non-NULL location with NULL location_size must fail cleanly */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pget_mdc_log_options(fapl, &en, buf, NULL, &so);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test basic cache logging operations
@@ -168,6 +230,7 @@ main(void)
 
     printf("Testing basic metadata cache logging functionality.\n");
 
+    nerrors += test_mdc_log_options_bounds();
     nerrors += test_logging_api();
 
     if (nerrors) {
