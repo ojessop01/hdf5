@@ -3634,6 +3634,17 @@ done:
                                           threaded_io_info->chunk_info[i].src_accessed_bytes) < 0)
                         HDONE_ERROR(H5E_DATASET, H5E_CANTUNLOCK, FAIL, "unable to unlock raw data chunk");
 
+                /* Evict deferred chunks whose buffers may still be unpopulated (chunk == NULL) */
+                for (size_t i = 0; i < threaded_io_info->num_chunks; i++)
+                    if ((UINT_MAX != threaded_io_info->chunk_info[i].udata.idx_hint) &&
+                        dset_info->dset->shared->cache.chunk
+                            .slot[threaded_io_info->chunk_info[i].udata.idx_hint] &&
+                        H5D__chunk_cache_evict(dset_info->dset,
+                                               dset_info->dset->shared->cache.chunk
+                                                   .slot[threaded_io_info->chunk_info[i].udata.idx_hint],
+                                               false) < 0)
+                        HDONE_ERROR(H5E_DATASET, H5E_CANTREMOVE, FAIL, "unable to evict chunk");
+
                 /* Prune chunk cache to maximum size */
                 if (H5D__chunk_cache_prune(dset_info->dset, 0) < 0)
                     HDONE_ERROR(H5E_DATASET, H5E_CANTFREE, FAIL, "unable to preempt chunk(s) from cache");
