@@ -410,6 +410,8 @@ H5I_clear_type(H5I_type_t type, bool force, bool app_ref)
     HASH_ITER(hh, udata.type_info->hash_table, item, tmp)
     {
         if (item->marked) {
+            if (udata.type_info->last_id_info == item)
+                udata.type_info->last_id_info = NULL;
             HASH_DELETE(hh, udata.type_info->hash_table, item);
             item = H5FL_FREE(H5I_id_info_t, item);
         }
