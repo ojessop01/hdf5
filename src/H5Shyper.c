@@ -6598,6 +6598,8 @@ H5S__hyper_adjust_u(H5S_t *space, const hsize_t *offset)
             for (u = 0; u < space->extent.rank; u++) {
                 assert(space->select.sel_info.hslab->diminfo.opt[u].start >= offset[u]);
                 space->select.sel_info.hslab->diminfo.opt[u].start -= offset[u];
+                assert(space->select.sel_info.hslab->diminfo.app[u].start >= offset[u]);
+                space->select.sel_info.hslab->diminfo.app[u].start -= offset[u];
 
                 /* Adjust the low & high bounds */
                 assert(space->select.sel_info.hslab->diminfo.low_bounds[u] >= offset[u]);
@@ -7134,6 +7136,9 @@ H5S__hyper_adjust_s(H5S_t *space, const hssize_t *offset)
                 assert((hssize_t)space->select.sel_info.hslab->diminfo.opt[u].start >= offset[u]);
                 space->select.sel_info.hslab->diminfo.opt[u].start =
                     (hsize_t)((hssize_t)space->select.sel_info.hslab->diminfo.opt[u].start - offset[u]);
+                assert((hssize_t)space->select.sel_info.hslab->diminfo.app[u].start >= offset[u]);
+                space->select.sel_info.hslab->diminfo.app[u].start =
+                    (hsize_t)((hssize_t)space->select.sel_info.hslab->diminfo.app[u].start - offset[u]);
 
                 /* Adjust the low & high bounds */
                 assert((hssize_t)space->select.sel_info.hslab->diminfo.low_bounds[u] >= offset[u]);

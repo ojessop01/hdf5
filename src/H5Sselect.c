@@ -1012,12 +1012,14 @@ H5Sselect_adjust(hid_t space_id, const hssize_t *offset)
     if (NULL == offset)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "NULL offset pointer");
 
-    /* Check bounds */
+    /* Check bounds (both effective bounds and raw un-offset bounds must remain >= 0) */
     if (H5S_SELECT_BOUNDS(space, low_bounds, high_bounds) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
-    for (u = 0; u < space->extent.rank; u++)
-        if (offset[u] > (hssize_t)low_bounds[u])
+    for (u = 0; u < space->extent.rank; u++) {
+        hssize_t raw_low = (hssize_t)low_bounds[u] - space->select.offset[u];
+        if (offset[u] > (hssize_t)low_bounds[u] || offset[u] > raw_low)
             HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "adjustment would move selection below zero offset");
+    }
 
     if (H5S_select_adjust_s(space, offset) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSET, FAIL, "can't adjust selection");
