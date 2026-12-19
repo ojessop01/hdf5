@@ -1797,6 +1797,76 @@ error:
     return 1;
 } /* end test_copy_option */
 
+static int
+test_copy_expand_ref_4byte_addr(void)
+{
+#ifndef H5_NO_DEPRECATED_SYMBOLS
+    const char *fsrc = "objcopy_ref4b_src.h5";
+    const char *fdst = "objcopy_ref4b_dst.h5";
+    hid_t       fcpl = H5I_INVALID_HID, sfile = H5I_INVALID_HID, dfile = H5I_INVALID_HID;
+    hid_t       gid = H5I_INVALID_HID, sp = H5I_INVALID_HID, ds = H5I_INVALID_HID;
+    hid_t       ocpypl = H5I_INVALID_HID;
+    hobj_ref_t  refs[10];
+    hsize_t     dims[1] = {10};
+    int         i;
+
+    TESTING("H5Ocopy(EXPAND_REFERENCE) on 4-byte-address H5T_STD_REF_OBJ dataset");
+
+    HDremove(fsrc);
+    HDremove(fdst);
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 || H5Pset_sizes(fcpl, 4, 4) < 0)
+        TEST_ERROR;
+    if ((sfile = H5Fcreate(fsrc, H5F_ACC_TRUNC, fcpl, H5P_DEFAULT)) < 0 ||
+        (dfile = H5Fcreate(fdst, H5F_ACC_TRUNC, fcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((gid = H5Gcreate2(sfile, "t", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 || H5Gclose(gid) < 0)
+        TEST_ERROR;
+    gid = H5I_INVALID_HID;
+
+    for (i = 0; i < 10; i++)
+        if (H5Rcreate(&refs[i], sfile, "/t", H5R_OBJECT, H5I_INVALID_HID) < 0)
+            TEST_ERROR;
+    if ((sp = H5Screate_simple(1, dims, NULL)) < 0 ||
+        (ds = H5Dcreate2(sfile, "refs", H5T_STD_REF_OBJ, sp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+        H5Dwrite(ds, H5T_STD_REF_OBJ, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs) < 0 || H5Dclose(ds) < 0 ||
+        H5Sclose(sp) < 0 || H5Fflush(sfile, H5F_SCOPE_LOCAL) < 0)
+        TEST_ERROR;
+    ds = sp = H5I_INVALID_HID;
+
+    if ((ocpypl = H5Pcreate(H5P_OBJECT_COPY)) < 0 ||
+        H5Pset_copy_object(ocpypl, H5O_COPY_EXPAND_REFERENCE_FLAG) < 0)
+        TEST_ERROR;
+    if (H5Ocopy(sfile, "/refs", dfile, "/refs", ocpypl, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    if (H5Pclose(ocpypl) < 0 || H5Fclose(dfile) < 0 || H5Fclose(sfile) < 0 || H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+    HDremove(fsrc);
+    HDremove(fdst);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(ocpypl);
+        H5Dclose(ds);
+        H5Sclose(sp);
+        H5Gclose(gid);
+        H5Fclose(dfile);
+        H5Fclose(sfile);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    HDremove(fsrc);
+    HDremove(fdst);
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -1821,6 +1891,7 @@ main(void)
 
     /* Setup */
     h5_test_init();
+    nerrors += test_copy_expand_ref_4byte_addr();
     fapl = h5_fileaccess();
 
     /* Copy the file access property list */
