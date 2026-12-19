@@ -608,7 +608,8 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
         if (iter->elmt_size > 0) {
             /* Check for any "contiguous" blocks that can be flattened */
             for (u = (rank - 1); u > 0; u--) {
-                if (tdiminfo[u].count == 1 && tdiminfo[u].block == mem_size[u]) {
+                if (tdiminfo[u].count == 1 && tdiminfo[u].block == mem_size[u] &&
+                    ((hssize_t)tdiminfo[u].start + iter->sel_off[u]) == 0) {
                     cont_dim++;
                     iter->u.hyp.flattened[u] = true;
                 } /* end if */
@@ -630,9 +631,9 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
             /* "Flatten" dataspace extent and selection information */
             curr_dim = flat_rank - 1;
             for (i = (int)rank - 1, acc = 1; i >= 0; i--) {
-                if (tdiminfo[i].block == mem_size[i] && i > 0) {
+                if (iter->u.hyp.flattened[i]) {
                     /* "Flatten" this dimension */
-                    assert(tdiminfo[i].start == 0);
+                    assert(((hssize_t)tdiminfo[i].start + iter->sel_off[i]) == 0);
                     acc *= mem_size[i];
 
                     /* Indicate that the dimension was flattened */
@@ -3607,13 +3608,21 @@ H5S__hyper_get_version_enc_size(H5S_t *space, hsize_t block_count, uint32_t *ver
 
     FUNC_ENTER_PACKAGE
 
-    /* Get bounding box for the selection */
+    /* Use raw (un-offset) high bounds because serialization encodes raw coordinates */
     memset(bounds_end, 0, sizeof(bounds_end));
 
-    if (space->select.sel_info.hslab->unlim_dim < 0) /* ! H5S_UNLIMITED */
-        /* Get bounding box for the selection */
-        if (H5S__hyper_bounds(space, bounds_start, bounds_end) < 0)
-            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
+    if (space->select.sel_info.hslab->unlim_dim < 0 && space->extent.rank > 0) {
+        const hsize_t *raw_high;
+
+        if (space->select.sel_info.hslab->diminfo_valid == H5S_DIMINFO_VALID_YES)
+            raw_high = space->select.sel_info.hslab->diminfo.high_bounds;
+        else {
+            assert(space->select.sel_info.hslab->span_lst);
+            raw_high = space->select.sel_info.hslab->span_lst->high_bounds;
+        }
+        H5MM_memcpy(bounds_end, raw_high, sizeof(hsize_t) * space->extent.rank);
+    }
+    (void)bounds_start;
 
     /* Determine whether the number of blocks or the high bounds in the selection exceed (2^32 - 1) */
     if (block_count > H5S_UINT32_MAX)
@@ -4809,6 +4818,8 @@ H5S__get_select_hyper_blocklist(H5S_t *space, hsize_t startblock, hsize_t numblo
                     temp_dim--;
                 } /* end while */
             }     /* end if */
+            else if (fast_dim == 0)
+                done = true;
 
             /* Re-compute offset & end arrays */
             if (!done)
@@ -6587,6 +6598,8 @@ H5S__hyper_adjust_u(H5S_t *space, const hsize_t *offset)
             for (u = 0; u < space->extent.rank; u++) {
                 assert(space->select.sel_info.hslab->diminfo.opt[u].start >= offset[u]);
                 space->select.sel_info.hslab->diminfo.opt[u].start -= offset[u];
+                assert(space->select.sel_info.hslab->diminfo.app[u].start >= offset[u]);
+                space->select.sel_info.hslab->diminfo.app[u].start -= offset[u];
 
                 /* Adjust the low & high bounds */
                 assert(space->select.sel_info.hslab->diminfo.low_bounds[u] >= offset[u]);
@@ -6651,7 +6664,7 @@ H5S__hyper_project_scalar(const H5S_t *space, hsize_t *offset)
             assert(diminfo[u].start == space->select.sel_info.hslab->diminfo.low_bounds[u]);
 
             /* Keep the offset for later */
-            block[u] = diminfo[u].start;
+            block[u] = (hsize_t)((hssize_t)diminfo[u].start + space->select.offset[u]);
         } /* end for */
     }     /* end if */
     else {
@@ -6668,7 +6681,7 @@ H5S__hyper_project_scalar(const H5S_t *space, hsize_t *offset)
             assert(curr_dim < space->extent.rank);
 
             /* Save the location of the selection in current dimension */
-            block[curr_dim] = curr->low;
+            block[curr_dim] = (hsize_t)((hssize_t)curr->low + space->select.offset[curr_dim]);
 
             /* Advance down to next dimension */
             if (curr->down) {
@@ -6882,7 +6895,7 @@ H5S__hyper_project_simple(const H5S_t *base_space, H5S_t *new_space, hsize_t *of
             /* Compute the offset for the down-projection */
             memset(block, 0, sizeof(block));
             for (u = 0; u < (base_space->extent.rank - new_space->extent.rank); u++)
-                block[u] = opt_diminfo[u].start;
+                block[u] = (hsize_t)((hssize_t)opt_diminfo[u].start + base_space->select.offset[u]);
             *offset = H5VM_array_offset(base_space->extent.rank, base_space->extent.size, block);
 
             /* Set the correct dimensions for the base & new spaces */
@@ -6970,7 +6983,7 @@ H5S__hyper_project_simple(const H5S_t *base_space, H5S_t *new_space, hsize_t *of
             curr_dim = 0;
             while (curr && curr_dim < (base_space->extent.rank - new_space->extent.rank)) {
                 /* Save the location of the selection in current dimension */
-                block[curr_dim] = curr->low;
+                block[curr_dim] = (hsize_t)((hssize_t)curr->low + base_space->select.offset[curr_dim]);
 
                 /* Advance down to next dimension */
                 curr = curr->down->head;
@@ -7123,6 +7136,9 @@ H5S__hyper_adjust_s(H5S_t *space, const hssize_t *offset)
                 assert((hssize_t)space->select.sel_info.hslab->diminfo.opt[u].start >= offset[u]);
                 space->select.sel_info.hslab->diminfo.opt[u].start =
                     (hsize_t)((hssize_t)space->select.sel_info.hslab->diminfo.opt[u].start - offset[u]);
+                assert((hssize_t)space->select.sel_info.hslab->diminfo.app[u].start >= offset[u]);
+                space->select.sel_info.hslab->diminfo.app[u].start =
+                    (hsize_t)((hssize_t)space->select.sel_info.hslab->diminfo.app[u].start - offset[u]);
 
                 /* Adjust the low & high bounds */
                 assert((hssize_t)space->select.sel_info.hslab->diminfo.low_bounds[u] >= offset[u]);
@@ -8937,10 +8953,14 @@ H5S__hyper_update_diminfo(H5S_t *space, H5S_seloper_t op, const H5S_hyper_dim_t 
                             break;
                         } /* end if */
 
-                    /* Set count for combined selection */
-                    tmp_diminfo[curr_dim].count =
-                        ((high_start - tmp_diminfo[curr_dim].start) / tmp_diminfo[curr_dim].stride) +
-                        high_count;
+                    /* Set count for combined selection (preserve longer slab on full overlap) */
+                    {
+                        hsize_t merged_count =
+                            ((high_start - tmp_diminfo[curr_dim].start) / tmp_diminfo[curr_dim].stride) +
+                            high_count;
+                        if (merged_count > tmp_diminfo[curr_dim].count)
+                            tmp_diminfo[curr_dim].count = merged_count;
+                    }
                 } /* end else */
 
                 /* Indicate that we found a nonidentical dim */
@@ -10264,14 +10284,25 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
              */
             H5S__hyper_get_clip_diminfo(start[unlim_dim], opt_stride[unlim_dim], &tmp_count, &tmp_block,
                                         bounds_end[unlim_dim] + (hsize_t)1);
-            assert((tmp_count == 1) || (opt_count != H5S_hyper_ones_g));
-            assert((tmp_block == 1) || (opt_block != H5S_hyper_ones_g));
+            if (0 == tmp_count || 0 == tmp_block) {
+                /* Clipped unlimited slab is empty */
+                if (op == H5S_SELECT_AND)
+                    if (H5S_select_none(space) < 0)
+                        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
+                HGOTO_DONE(SUCCEED);
+            }
             if (opt_count != H5S_hyper_ones_g) {
-                assert(opt_count == int_count);
+                if (opt_count != int_count) {
+                    H5MM_memcpy(int_count, opt_count, space->extent.rank * sizeof(hsize_t));
+                    opt_count = int_count;
+                }
                 int_count[unlim_dim] = tmp_count;
             } /* end if */
             if (opt_block != H5S_hyper_ones_g) {
-                assert(opt_block == int_block);
+                if (opt_block != int_block) {
+                    H5MM_memcpy(int_block, opt_block, space->extent.rank * sizeof(hsize_t));
+                    opt_block = int_block;
+                }
                 int_block[unlim_dim] = tmp_block;
             } /* end if */
         }     /* end if */
@@ -10517,9 +10548,16 @@ H5S_combine_hyperslab(const H5S_t *old_space, H5S_seloper_t op, const hsize_t st
                                                                    count, block)))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL,
                                     "can't create hyperslab information");
-                    if (NULL != old_space->select.sel_info.hslab->span_lst)
-                        (*new_space)->select.sel_info.hslab->span_lst = H5S__hyper_copy_span(
-                            old_space->select.sel_info.hslab->span_lst, old_space->extent.rank);
+                    if (NULL != old_space->select.sel_info.hslab->span_lst) {
+                        if (NULL == ((*new_space)->select.sel_info.hslab->span_lst = H5S__hyper_copy_span(
+                                         old_space->select.sel_info.hslab->span_lst, old_space->extent.rank)))
+                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy span tree");
+                    }
+                    else {
+                        if (H5S__hyper_generate_spans(*new_space) < 0)
+                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL,
+                                        "can't generate hyperslab span tree");
+                    }
                     if (H5S__hyper_add_disjoint_spans(*new_space, new_spans) < 0)
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL, "can't append hyperslabs");
 
@@ -10547,10 +10585,8 @@ H5S_combine_hyperslab(const H5S_t *old_space, H5S_seloper_t op, const hsize_t st
                                          old_space->select.sel_info.hslab->span_lst, old_space->extent.rank)))
                             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy dataspace");
                     } /* end if */
-                    else {
-                        if (H5S_select_none((*new_space)) < 0)
-                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
-                    } /* end else */
+                    /* When old_space is regular (span_lst == NULL), *new_space already holds
+                     * its copied regular diminfo, which is the exact result of A NOT B. */
                     break;
 
                 case H5S_SELECT_NOTA:
@@ -11164,7 +11200,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                              * afterwards) */
                             if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
                                              udata->ds_span[udata->depth]->down,
-                                             udata->ds_rank - udata->depth, 1, udata->op_gen)))
+                                             udata->ds_rank - udata->depth - 1, 1, udata->op_gen)))
                                 HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL,
                                             "can't copy destination spans");
                             if (H5S__hyper_append_span(
@@ -11201,7 +11237,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                      * spans, we must copy it first (then release it
                      * afterwards) */
                     if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
-                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth, 1,
+                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth - 1, 1,
                                      udata->op_gen)))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy destination spans");
                     if (H5S__hyper_append_span(&udata->ps_span_info[udata->depth],
@@ -11306,7 +11342,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                              * afterwards) */
                             if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
                                              udata->ds_span[udata->depth]->down,
-                                             udata->ds_rank - udata->depth, 1, udata->op_gen)))
+                                             udata->ds_rank - udata->depth - 1, 1, udata->op_gen)))
                                 HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL,
                                             "can't copy destination spans");
                             if (H5S__hyper_append_span(
@@ -11343,7 +11379,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                      * spans, we must copy it first (then release it
                      * afterwards) */
                     if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
-                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth, 1,
+                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth - 1, 1,
                                      udata->op_gen)))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy destination spans");
                     if (H5S__hyper_append_span(&udata->ps_span_info[udata->depth],
