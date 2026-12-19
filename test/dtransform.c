@@ -312,6 +312,65 @@ const int transformData[ROWS][COLS] = {{36, 31, 25, 19, 13, 7, 1, 5, 11, 16, 22,
         }                                                                                                    \
     } while (0)
 
+static int
+test_xform_reuse_error_no_double_free(hid_t file_id)
+{
+    hsize_t dims[1]   = {4};
+    int     idata[4]  = {1, 2, 3, 4};
+    char    sdata[16] = "abcdefghijklmnop";
+    hid_t   sid       = H5I_INVALID_HID;
+    hid_t   d_int     = H5I_INVALID_HID;
+    hid_t   str_t     = H5I_INVALID_HID;
+    hid_t   d_str     = H5I_INVALID_HID;
+    hid_t   dxpl      = H5I_INVALID_HID;
+    herr_t  st;
+
+    TESTING("reusing data-transform DXPL on failing datatype does not double-free");
+
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((d_int = H5Dcreate2(file_id, "xform_reuse_int", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT,
+                            H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((str_t = H5Tcopy(H5T_C_S1)) < 0 || H5Tset_size(str_t, 4) < 0)
+        TEST_ERROR;
+    if ((d_str = H5Dcreate2(file_id, "xform_reuse_str", str_t, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) <
+        0)
+        TEST_ERROR;
+    if ((dxpl = H5Pcreate(H5P_DATASET_XFER)) < 0 || H5Pset_data_transform(dxpl, "(x + 1) * (x + 2)") < 0)
+        TEST_ERROR;
+
+    if (H5Dwrite(d_int, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl, idata) < 0)
+        TEST_ERROR;
+
+    H5E_BEGIN_TRY
+    {
+        st = H5Dwrite(d_str, str_t, H5S_ALL, H5S_ALL, dxpl, sdata);
+    }
+    H5E_END_TRY
+    if (st >= 0)
+        TEST_ERROR;
+
+    if (H5Pclose(dxpl) < 0 || H5Dclose(d_str) < 0 || H5Tclose(str_t) < 0 || H5Dclose(d_int) < 0 ||
+        H5Sclose(sid) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dxpl);
+        H5Dclose(d_str);
+        H5Tclose(str_t);
+        H5Dclose(d_int);
+        H5Sclose(sid);
+    }
+    H5E_END_TRY
+    return -1;
+}
+
 int
 main(void)
 {
@@ -365,6 +424,8 @@ main(void)
         if (init_test(file_id) < 0)
             TEST_ERROR;
         if (test_set() < 0)
+            TEST_ERROR;
+        if (test_xform_reuse_error_no_double_free(file_id) < 0)
             TEST_ERROR;
         TEST_TYPE_CONTIG(dxpl_id_utrans_inv, char, H5T_NATIVE_CHAR, "char", transformData, 0);
         TEST_TYPE_CONTIG(dxpl_id_utrans_inv, unsigned char, H5T_NATIVE_UCHAR, "uchar", transformData, 0);

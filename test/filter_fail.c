@@ -348,6 +348,146 @@ error:
 } /* end test_filter_read() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_scaleoffset_dscale_inf_overflow
+ *
+ * Purpose:     Verify that writing finite float values whose D-scale
+ *              product overflows to Inf does not trigger NaN/UB crash.
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_scaleoffset_dscale_inf_overflow(hid_t fapl)
+{
+    const char *fname    = "filter_so_dscale_overflow.h5";
+    hsize_t     dims[1]  = {4};
+    hsize_t     cdims[1] = {4};
+    float       wdata[4] = {1.0e38f, 1.0e38f, 1.0e38f, 1.0e38f};
+    hid_t       fid      = H5I_INVALID_HID;
+    hid_t       sid      = H5I_INVALID_HID;
+    hid_t       dcpl     = H5I_INVALID_HID;
+    hid_t       did      = H5I_INVALID_HID;
+
+    TESTING("scale-offset D-scale handles finite float scaling overflow cleanly");
+
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 || H5Pset_scaleoffset(dcpl, H5Z_SO_FLOAT_DSCALE, 2) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "d", H5T_IEEE_F32LE, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    /* Must either cleanly bypass optional filter or fail cleanly without UB/abort */
+    H5E_BEGIN_TRY
+    {
+        (void)H5Dwrite(did, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata);
+        (void)H5Dflush(did);
+    }
+    H5E_END_TRY
+
+    if (H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Fdelete(fname, fapl);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Pclose(dcpl);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fdelete(fname, fapl);
+    }
+    H5E_END_TRY
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_nbit_noop_regression
+ *
+ * Purpose:     Verify n-bit filter accepts valid 3-parameter no-op cd_values
+ *              for mandatory writes and reads of pre-existing datasets.
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_nbit_noop_regression(hid_t fapl)
+{
+    const char *fname     = "filter_nbit_noop.h5";
+    hsize_t     dims[1]   = {16};
+    hsize_t     cdims[1]  = {16};
+    hsize_t     off[1]    = {0};
+    uint32_t    bdata[16] = {1, 2, 3, 4};
+    uint32_t    rdata[16] = {0};
+    hid_t       fid       = H5I_INVALID_HID;
+    hid_t       sid       = H5I_INVALID_HID;
+    hid_t       dcpl      = H5I_INVALID_HID;
+    hid_t       did       = H5I_INVALID_HID;
+
+    TESTING("n-bit filter accepts 3-parameter no-op datatypes");
+
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+
+    /* Mandatory n-bit on bitfield datatype */
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 ||
+        H5Pset_filter(dcpl, H5Z_FILTER_NBIT, H5Z_FLAG_MANDATORY, 0, NULL) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "d_mand", H5T_STD_B32LE, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_STD_B32LE, H5S_ALL, H5S_ALL, H5P_DEFAULT, bdata) < 0 || H5Dflush(did) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0 || H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+    did = dcpl = H5I_INVALID_HID;
+
+    /* Optional H5Pset_nbit on bitfield with filter_mask=0 chunk (legacy file layout) */
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, cdims) < 0 || H5Pset_nbit(dcpl) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "d_legacy", H5T_STD_B32LE, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite_chunk(did, H5P_DEFAULT, 0, off, sizeof(bdata), bdata) < 0 || H5Dclose(did) < 0)
+        TEST_ERROR;
+    did = H5I_INVALID_HID;
+
+    if ((did = H5Dopen2(fid, "d_legacy", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dread(did, H5T_STD_B32LE, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    if (memcmp(bdata, rdata, sizeof(bdata)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Fdelete(fname, fapl);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Pclose(dcpl);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fdelete(fname, fapl);
+    }
+    H5E_END_TRY
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests the library's behavior when a mandate filter returns
@@ -388,6 +528,9 @@ main(void)
     /* Run the test again. */
     nerrors += (test_filter_write(filename, fapl, false) < 0 ? 1 : 0);
     nerrors += (test_filter_read(filename, fapl) < 0 ? 1 : 0);
+
+    nerrors += (test_nbit_noop_regression(fapl) < 0 ? 1 : 0);
+    nerrors += (test_scaleoffset_dscale_inf_overflow(fapl) < 0 ? 1 : 0);
 
     /* Verify symbol table messages are cached */
     nerrors += (h5_verify_cached_stabs(FILENAME, fapl) < 0 ? 1 : 0);
