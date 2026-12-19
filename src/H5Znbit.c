@@ -61,6 +61,8 @@ static void   H5Z__nbit_compress_one_byte(const unsigned char *data, size_t data
 static herr_t H5Z__nbit_decompress_one_nooptype(unsigned char *data, size_t data_offset,
                                                 const unsigned char *buffer, size_t buffer_size, size_t *j,
                                                 size_t *buf_len, unsigned size);
+static void   H5Z__nbit_decompress_atomic_fast(unsigned char *data, unsigned d_nelmts,
+                                               const unsigned char *buffer, const parms_atomic *p);
 static herr_t H5Z__nbit_decompress_one_atomic(unsigned char *data, size_t data_offset, unsigned char *buffer,
                                               size_t buffer_size, size_t *j, size_t *buf_len,
                                               const parms_atomic *p);
@@ -1193,6 +1195,56 @@ H5Z__nbit_decompress_one_atomic(unsigned char *data, size_t data_offset, unsigne
     return SUCCEED;
 }
 
+/*-------------------------------------------------------------------------
+ * Function:    H5Z__nbit_decompress_atomic_fast
+ *
+ * Purpose:     Decompresses a buffer of atomic values one whole value at a
+ *              time. Gives the same result as calling
+ *              H5Z__nbit_decompress_one_atomic() for each value.
+ *
+ *              The caller must check that the datatype is at most 8 bytes,
+ *              that the precision is between 1 and 56 bits, and that the
+ *              buffer holds all the values.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+H5Z__nbit_decompress_atomic_fast(unsigned char *data, unsigned d_nelmts, const unsigned char *buffer,
+                                 const parms_atomic *p)
+{
+    uint64_t bits  = 0; /* bits read from the buffer, the unused ones in the lowest nbits bits */
+    unsigned nbits = 0; /* number of unused bits in bits */
+    uint64_t mask  = ((uint64_t)1 << p->precision) - 1;
+    uint64_t value = 0;
+    size_t   j     = 0; /* index of the next byte in buffer */
+    unsigned i, k;
+
+    FUNC_ENTER_PACKAGE_NOERR
+
+    for (i = 0; i < d_nelmts; i++) {
+        /* Read the bits of the next value (at most 56 + 7 bits are held) */
+        while (nbits < p->precision) {
+            bits = (bits << 8) | buffer[j++];
+            nbits += 8;
+        }
+        nbits -= p->precision;
+        value = ((bits >> nbits) & mask) << p->offset;
+
+        /* Store the value in the datatype's byte order */
+        for (k = 0; k < p->size; k++) {
+            if (p->order == H5Z_NBIT_ORDER_LE)
+                data[k] = (unsigned char)(value >> (8 * k));
+            else
+                data[p->size - 1 - k] = (unsigned char)(value >> (8 * k));
+        }
+        data += p->size;
+    }
+
+    FUNC_LEAVE_NOAPI_VOID
+} /* end H5Z__nbit_decompress_atomic_fast() */
+
 static herr_t
 H5Z__nbit_decompress_one_array(unsigned char *data, size_t data_offset, unsigned char *buffer,
                                size_t buffer_size, size_t *j, size_t *buf_len, const unsigned parms[],
@@ -1415,10 +1467,16 @@ H5Z__nbit_decompress(unsigned char *data, unsigned d_nelmts, unsigned char *buff
             if (p.precision > p.size * 8 || (p.precision + p.offset) > p.size * 8)
                 HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "invalid datatype precision/offset");
 
-            for (i = 0; i < d_nelmts; i++)
-                if (H5Z__nbit_decompress_one_atomic(data, i * (size_t)p.size, buffer, buffer_size, &j,
-                                                    &buf_len, &p) < 0)
-                    HGOTO_ERROR(H5E_PLINE, H5E_CANTFILTER, FAIL, "can't decompress atomic");
+            /* Use the faster code when the values fit in 64 bits and the
+             * buffer holds all of them */
+            if (p.size <= 8 && p.precision > 0 && p.precision <= 56 &&
+                ((uint64_t)d_nelmts * p.precision + 7) / 8 <= (uint64_t)buffer_size)
+                H5Z__nbit_decompress_atomic_fast(data, d_nelmts, buffer, &p);
+            else
+                for (i = 0; i < d_nelmts; i++)
+                    if (H5Z__nbit_decompress_one_atomic(data, i * (size_t)p.size, buffer, buffer_size, &j,
+                                                        &buf_len, &p) < 0)
+                        HGOTO_ERROR(H5E_PLINE, H5E_CANTFILTER, FAIL, "can't decompress atomic");
             break;
 
         case H5Z_NBIT_ARRAY:

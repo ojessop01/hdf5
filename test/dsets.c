@@ -5087,6 +5087,166 @@ error:
 } /* end test_nbit_int_size() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_nbit_int_precisions
+ *
+ * Purpose:     Tests the nbit filter with integers of 1, 2, 4 and 8 bytes,
+ *              for precisions on both sides of each byte boundary, at
+ *              several offsets, in both byte orders. The number of values is not a multiple of the
+ *              chunk size, and the values use every significant bit.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_nbit_int_precisions(hid_t file)
+{
+    const hid_t    mem_types[4] = {H5T_NATIVE_UINT8, H5T_NATIVE_UINT16, H5T_NATIVE_UINT32, H5T_NATIVE_UINT64};
+    const size_t   precisions[23] = {1,  2,  3,  7,  8,  9,  15, 16, 17, 23, 24, 25,
+                                     31, 32, 33, 40, 47, 48, 55, 56, 57, 63, 64};
+    const hsize_t  size[1]        = {1001};
+    const hsize_t  chunk_size[1]  = {256};
+    hid_t          datatype       = H5I_INVALID_HID;
+    hid_t          file_type      = H5I_INVALID_HID;
+    hid_t          space          = H5I_INVALID_HID;
+    hid_t          dc             = H5I_INVALID_HID;
+    hid_t          dataset        = H5I_INVALID_HID;
+    uint64_t      *orig_data      = NULL;
+    unsigned char *buf            = NULL;
+    uint64_t       value, expected, mask;
+    char           name[64];
+    size_t         type_size, precision, offsets[3], offset, i, k;
+    int            t, p, o, big_endian;
+
+    TESTING("    nbit integers of many precisions and offsets");
+
+    if (NULL == (orig_data = (uint64_t *)malloc((size_t)size[0] * sizeof(uint64_t))))
+        goto error;
+    if (NULL == (buf = (unsigned char *)malloc((size_t)size[0] * sizeof(uint64_t))))
+        goto error;
+    if ((space = H5Screate_simple(1, size, NULL)) < 0)
+        goto error;
+    if ((dc = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        goto error;
+    if (H5Pset_chunk(dc, 1, chunk_size) < 0)
+        goto error;
+    if (H5Pset_nbit(dc) < 0)
+        goto error;
+
+    /* Values using all 64 bits */
+    for (i = 0; i < (size_t)size[0]; i++)
+        orig_data[i] = ((uint64_t)i * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)i << 61);
+
+    for (t = 0; t < 4; t++) {
+        type_size = H5Tget_size(mem_types[t]);
+        for (p = 0; p < 23 && precisions[p] <= 8 * type_size; p++) {
+            precision = precisions[p];
+            /* Lowest, second lowest and highest offsets. Earlier file format
+             * versions do not allow more than half of the bits of a value to
+             * be unused above its significant bits, so the lowest offset is
+             * raised for small precisions. */
+            offsets[0] = (precision < 4 * type_size) ? 4 * type_size - precision : 0;
+            offsets[1] = offsets[0] + 1;
+            offsets[2] = 8 * type_size - precision;
+            for (o = 0; o < 3; o++)
+                for (big_endian = 0; big_endian < 2; big_endian++) {
+                    offset = offsets[o];
+                    if (offset + precision > 8 * type_size || (o == 2 && offset <= offsets[1]) ||
+                        (type_size == 1 && big_endian))
+                        continue;
+
+                    /* Memory type with this precision and offset, and file type in the chosen byte order */
+                    if ((datatype = H5Tcopy(mem_types[t])) < 0)
+                        goto error;
+                    if (H5Tset_precision(datatype, precision) < 0)
+                        goto error;
+                    if (H5Tset_offset(datatype, offset) < 0)
+                        goto error;
+                    if ((file_type = H5Tcopy(datatype)) < 0)
+                        goto error;
+                    if (big_endian && H5Tset_order(file_type, H5T_ORDER_BE) < 0)
+                        goto error;
+
+                    /* Copy the low bytes of each value into an array of the memory type */
+                    for (i = 0; i < (size_t)size[0]; i++)
+                        for (k = 0; k < type_size; k++)
+                            buf[i * type_size + k] = (unsigned char)(orig_data[i] >> (8 * k));
+
+                    snprintf(name, sizeof(name), "nbit_int_precisions_%zu_%zu_%zu_%d", type_size, precision,
+                             offset, big_endian);
+                    if ((dataset = H5Dcreate2(file, name, file_type, space, H5P_DEFAULT, dc, H5P_DEFAULT)) <
+                        0)
+                        goto error;
+                    if (H5Dwrite(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf) < 0)
+                        goto error;
+
+                    /* Close and reopen the dataset, so the data are read from the
+                     * file and decompressed rather than taken from the chunk cache */
+                    if (H5Dclose(dataset) < 0)
+                        goto error;
+                    if ((dataset = H5Dopen2(file, name, H5P_DEFAULT)) < 0)
+                        goto error;
+                    memset(buf, 0, (size_t)size[0] * sizeof(uint64_t));
+                    if (H5Dread(dataset, datatype, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf) < 0)
+                        goto error;
+
+                    /* Only the significant bits are stored */
+                    mask = (precision == 64) ? ~(uint64_t)0 : (((uint64_t)1 << precision) - 1) << offset;
+                    for (i = 0; i < (size_t)size[0]; i++) {
+                        value = 0;
+                        for (k = 0; k < type_size; k++)
+                            value |= (uint64_t)buf[i * type_size + k] << (8 * k);
+                        expected = orig_data[i] & mask;
+                        if (value != expected) {
+                            H5_FAILED();
+                            printf("    Read different values than written.\n");
+                            printf("    Size %zu, precision %zu, offset %zu, %s endian, index %zu: read "
+                                   "0x%llx, expected 0x%llx\n",
+                                   type_size, precision, offset, big_endian ? "big" : "little", i,
+                                   (unsigned long long)value, (unsigned long long)expected);
+                            goto error;
+                        }
+                    }
+
+                    if (H5Dclose(dataset) < 0)
+                        goto error;
+                    if (H5Tclose(file_type) < 0)
+                        goto error;
+                    if (H5Tclose(datatype) < 0)
+                        goto error;
+                }
+        }
+    }
+
+    if (H5Pclose(dc) < 0)
+        goto error;
+    if (H5Sclose(space) < 0)
+        goto error;
+    free(orig_data);
+    free(buf);
+
+    PASSED();
+
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dataset);
+        H5Tclose(file_type);
+        H5Tclose(datatype);
+        H5Pclose(dc);
+        H5Sclose(space);
+    }
+    H5E_END_TRY
+    free(orig_data);
+    free(buf);
+    return FAIL;
+} /* end test_nbit_int_precisions() */
+
+/*-------------------------------------------------------------------------
  * Function:    test_nbit_flt_size
  *
  * Purpose:     Tests the correct size of the floating-number datatype for
@@ -22745,6 +22905,7 @@ main(void)
                     nerrors += (test_nbit_compound_3(file) < 0 ? 1 : 0);
                     nerrors += (test_nbit_int_size(file) < 0 ? 1 : 0);
                     nerrors += (test_nbit_flt_size(file) < 0 ? 1 : 0);
+                    nerrors += (test_nbit_int_precisions(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_int(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_int_2(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_float(file) < 0 ? 1 : 0);
