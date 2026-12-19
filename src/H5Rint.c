@@ -592,8 +592,7 @@ H5R__equal(const H5R_ref_priv_t *ref1, const H5R_ref_priv_t *ref2)
 
         if (H5I_INVALID_HID == ref1->loc_id || H5I_INVALID_HID == ref2->loc_id)
             HGOTO_DONE(false);
-        if (NULL == (vol1 = H5VL_vol_object(ref1->loc_id)) ||
-            NULL == (vol2 = H5VL_vol_object(ref2->loc_id)))
+        if (NULL == (vol1 = H5VL_vol_object(ref1->loc_id)) || NULL == (vol2 = H5VL_vol_object(ref2->loc_id)))
             HGOTO_DONE(false);
         if (H5VL_OBJ_CONNECTOR(vol1) != H5VL_OBJ_CONNECTOR(vol2))
             HGOTO_DONE(false);
