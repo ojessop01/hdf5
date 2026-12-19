@@ -2674,6 +2674,60 @@ error:
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_set_fill_value_error_preserves_old
+ *
+ * Purpose:     Verify that a failed H5Pset_fill_value() call (e.g. invalid
+ *              datatype ID) does not free the existing fill value buffer in
+ *              place and leave a dangling pointer in the DCPL (P-8).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_set_fill_value_error_preserves_old(void)
+{
+    hid_t  dcpl = H5I_INVALID_HID;
+    int    fv = 42, got = 0;
+    herr_t ret;
+
+    TESTING("H5Pset_fill_value preserves existing fill value on error");
+
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        goto error;
+    if (H5Pset_fill_value(dcpl, H5T_NATIVE_INT, &fv) < 0)
+        goto error;
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pset_fill_value(dcpl, H5I_INVALID_HID, &fv);
+    }
+    H5E_END_TRY
+    if (ret >= 0) {
+        H5_FAILED();
+        puts("    H5Pset_fill_value() unexpectedly succeeded with invalid type_id.");
+        goto error;
+    }
+
+    if (H5Pget_fill_value(dcpl, H5T_NATIVE_INT, &got) < 0 || got != fv) {
+        H5_FAILED();
+        puts("    Previous fill value was not preserved after failed H5Pset_fill_value().");
+        goto error;
+    }
+
+    if (H5Pclose(dcpl) < 0)
+        goto error;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dcpl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:    Tests fill values
@@ -2717,6 +2771,7 @@ main(int argc, char *argv[])
     /* Property list tests */
     nerrors += test_getset();
     nerrors += test_getset_vl(fapl);
+    nerrors += test_set_fill_value_error_preserves_old();
 
     /* Copy the file access property list */
     if ((fapl2 = H5Pcopy(fapl)) < 0)

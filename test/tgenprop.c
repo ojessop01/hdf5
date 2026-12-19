@@ -2213,6 +2213,159 @@ test_genprop_deprec_list(void)
 } /* end test_genprop_deprec_list() */
 #endif /* H5_NO_DEPRECATED_SYMBOLS */
 
+static int   gp_close_count_s = 0;
+static void *gp_copy_data_s   = NULL;
+
+static herr_t
+gp_prop_close_cb(const char H5_ATTR_UNUSED *name, size_t H5_ATTR_UNUSED size, void H5_ATTR_UNUSED *value)
+{
+    gp_close_count_s++;
+    return 0;
+}
+
+static herr_t
+gp_ancestor_copy_cb(hid_t H5_ATTR_UNUSED new_id, hid_t H5_ATTR_UNUSED old_id, void *copy_data)
+{
+    gp_copy_data_s = copy_data;
+    return 0;
+}
+
+static herr_t
+gp_child_copy_cb(hid_t H5_ATTR_UNUSED new_id, hid_t H5_ATTR_UNUSED old_id, void H5_ATTR_UNUSED *copy_data)
+{
+    return 0;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_genprop_grandparent_and_copy_data
+ *
+ * Purpose:     Verify that H5P_copy_plist / H5P_close walk the full
+ *              ancestor chain when computing has_parent_class (so empty
+ *              intermediate classes do not cause duplicate grandparent
+ *              callbacks on shadowed properties) and pass tclass->copy_data
+ *              to ancestor copy callbacks.
+ *-------------------------------------------------------------------------
+ */
+static void
+test_genprop_grandparent_and_copy_data(void)
+{
+    int    defA = 1, defC = 2;
+    int    ctxA = 111, ctxB = 222;
+    hid_t  clsA = H5I_INVALID_HID, clsB = H5I_INVALID_HID, clsC = H5I_INVALID_HID;
+    hid_t  pl = H5I_INVALID_HID, pl2 = H5I_INVALID_HID;
+    herr_t ret;
+
+    /* 1. Empty intermediate class with shadowed grandparent property (P-3) */
+    clsA = H5Pcreate_class(H5P_ROOT, "clsA_gp_reg", NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(clsA, FAIL, "H5Pcreate_class");
+    ret = H5Pregister2(clsA, "gp_prop", sizeof(int), &defA, NULL, NULL, NULL, NULL, NULL, NULL,
+                       gp_prop_close_cb);
+    CHECK(ret, FAIL, "H5Pregister2");
+
+    clsB = H5Pcreate_class(clsA, "clsB_empty_reg", NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(clsB, FAIL, "H5Pcreate_class");
+
+    clsC = H5Pcreate_class(clsB, "clsC_child_reg", NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(clsC, FAIL, "H5Pcreate_class");
+    ret = H5Pregister2(clsC, "gp_prop", sizeof(int), &defC, NULL, NULL, NULL, NULL, NULL, NULL,
+                       gp_prop_close_cb);
+    CHECK(ret, FAIL, "H5Pregister2");
+
+    pl = H5Pcreate(clsC);
+    CHECK(pl, FAIL, "H5Pcreate");
+
+    gp_close_count_s = 0;
+    ret              = H5Pclose(pl);
+    CHECK(ret, FAIL, "H5Pclose");
+    VERIFY(gp_close_count_s, 1, "H5Pclose shadowed grandparent prop callback count");
+
+    ret = H5Pclose_class(clsC);
+    CHECK(ret, FAIL, "H5Pclose_class");
+    ret = H5Pclose_class(clsB);
+    CHECK(ret, FAIL, "H5Pclose_class");
+    ret = H5Pclose_class(clsA);
+    CHECK(ret, FAIL, "H5Pclose_class");
+
+    /* 2. Ancestor copy_func must receive tclass->copy_data (P-2) */
+    clsA = H5Pcreate_class(H5P_ROOT, "clsA_copydata_reg", NULL, NULL, gp_ancestor_copy_cb, &ctxA, NULL, NULL);
+    CHECK(clsA, FAIL, "H5Pcreate_class");
+    clsB = H5Pcreate_class(clsA, "clsB_copydata_reg", NULL, NULL, gp_child_copy_cb, &ctxB, NULL, NULL);
+    CHECK(clsB, FAIL, "H5Pcreate_class");
+
+    pl = H5Pcreate(clsB);
+    CHECK(pl, FAIL, "H5Pcreate");
+    gp_copy_data_s = NULL;
+    pl2            = H5Pcopy(pl);
+    CHECK(pl2, FAIL, "H5Pcopy");
+    VERIFY((gp_copy_data_s == (void *)&ctxA) ? 1 : 0, 1, "H5Pcopy ancestor copy_data");
+
+    ret = H5Pclose(pl2);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Pclose(pl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Pclose_class(clsB);
+    CHECK(ret, FAIL, "H5Pclose_class");
+    ret = H5Pclose_class(clsA);
+    CHECK(ret, FAIL, "H5Pclose_class");
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_genprop_unregister_and_io_sel_cleanup
+ *
+ * Purpose:     Verify that (1) H5Punregister() on a class does not leave
+ *              dangling property name pointers in live property lists (P-4)
+ *              and (2) H5Pset_dataset_io_hyperslab_selection() does not
+ *              poke a freed dataspace into the DXPL on error (P-9).
+ *-------------------------------------------------------------------------
+ */
+static void
+test_genprop_unregister_and_io_sel_cleanup(void)
+{
+    hid_t   cls = H5I_INVALID_HID, pl = H5I_INVALID_HID, dxpl = H5I_INVALID_HID;
+    int     def = 1, val = 42, out = 0;
+    hsize_t s2[2] = {0, 0}, c2[2] = {1, 1};
+    hsize_t s1[1] = {0}, stride1[1] = {1}, c1[1] = {2}, b1[1] = {2};
+    herr_t  ret;
+
+    /* 1. H5Punregister while live plist holds property (P-4) */
+    cls = H5Pcreate_class(H5P_ROOT, "cls_unreg_reg", NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(cls, FAIL, "H5Pcreate_class");
+    ret = H5Pregister2(cls, "unreg_prop", sizeof(int), &def, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(ret, FAIL, "H5Pregister2");
+
+    pl = H5Pcreate(cls);
+    CHECK(pl, FAIL, "H5Pcreate");
+    ret = H5Pset(pl, "unreg_prop", &val);
+    CHECK(ret, FAIL, "H5Pset");
+    ret = H5Punregister(cls, "unreg_prop");
+    CHECK(ret, FAIL, "H5Punregister");
+
+    ret = H5Pget(pl, "unreg_prop", &out);
+    CHECK(ret, FAIL, "H5Pget after H5Punregister");
+    VERIFY(out, val, "H5Pget after H5Punregister value");
+
+    ret = H5Pclose(pl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Pclose_class(cls);
+    CHECK(ret, FAIL, "H5Pclose_class");
+
+    /* 2. H5Pset_dataset_io_hyperslab_selection error path cleanup (P-9) */
+    dxpl = H5Pcreate(H5P_DATASET_XFER);
+    CHECK(dxpl, FAIL, "H5Pcreate");
+    ret = H5Pset_dataset_io_hyperslab_selection(dxpl, 2, H5S_SELECT_SET, s2, NULL, c2, NULL);
+    CHECK(ret, FAIL, "H5Pset_dataset_io_hyperslab_selection");
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pset_dataset_io_hyperslab_selection(dxpl, 1, H5S_SELECT_SET, s1, stride1, c1, b1);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Pset_dataset_io_hyperslab_selection expected failure");
+
+    ret = H5Pclose(dxpl);
+    CHECK(ret, FAIL, "H5Pclose");
+}
+
 /****************************************************************
 **
 **  test_genprop(): Main generic property testing routine.
@@ -2223,6 +2376,10 @@ test_genprop(void H5_ATTR_UNUSED *params)
 {
     /* Output message about test being performed */
     MESSAGE(5, ("Testing Generic Properties\n"));
+
+    /* Regression tests for class inheritance, H5Punregister, and DXPL selection cleanup */
+    test_genprop_grandparent_and_copy_data();
+    test_genprop_unregister_and_io_sel_cleanup();
 
     /* These tests use the same file... */
     test_genprop_basic_class();      /* Test basic code for creating a generic class */

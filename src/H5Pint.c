@@ -1061,7 +1061,12 @@ H5P_copy_plist(const H5P_genplist_t *old_plist, bool app_ref)
      * initialize each with default value & make property 'copy' callback.
      */
     tclass           = old_plist->pclass;
-    has_parent_class = (bool)(tclass != NULL && tclass->parent != NULL && tclass->parent->nprops > 0);
+    has_parent_class = false;
+    for (H5P_genclass_t *p = (tclass ? tclass->parent : NULL); p != NULL; p = p->parent)
+        if (p->nprops > 0) {
+            has_parent_class = true;
+            break;
+        }
     while (tclass != NULL) {
         if (tclass->nprops > 0) {
             /* Walk through the properties in the old class */
@@ -1123,8 +1128,7 @@ H5P_copy_plist(const H5P_genplist_t *old_plist, bool app_ref)
             /* Prepare & restore library for user callback */
             H5_BEFORE_USER_CB(H5I_INVALID_HID)
                 {
-                    status =
-                        (tclass->copy_func)(new_plist_id, old_plist->plist_id, old_plist->pclass->copy_data);
+                    status = (tclass->copy_func)(new_plist_id, old_plist->plist_id, tclass->copy_data);
                 }
             H5_AFTER_USER_CB(H5I_INVALID_HID)
             if (status < 0) {
@@ -1217,8 +1221,11 @@ H5P__dup_prop(H5P_genprop_t *oprop, H5P_prop_within_t type)
             assert(oprop->type == H5P_PROP_WITHIN_CLASS);
             assert(oprop->shared_name == false);
 
-            /* Share the name */
-            prop->shared_name = true;
+            /* Duplicate the name so later H5Punregister() on the class cannot leave
+             * existing property lists holding a dangling name pointer */
+            if (NULL == (prop->name = H5MM_xstrdup(oprop->name)))
+                HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, NULL, "memory allocation failed");
+            prop->shared_name = false;
 
             /* Set the type */
             prop->type = type;
@@ -5363,7 +5370,12 @@ H5P_close(H5P_genplist_t *plist)
      * initialize each with default value & make property 'remove' callback.
      */
     tclass           = plist->pclass;
-    has_parent_class = (bool)(tclass != NULL && tclass->parent != NULL && tclass->parent->nprops > 0);
+    has_parent_class = false;
+    for (H5P_genclass_t *p = (tclass ? tclass->parent : NULL); p != NULL; p = p->parent)
+        if (p->nprops > 0) {
+            has_parent_class = true;
+            break;
+        }
     while (tclass != NULL) {
         if (tclass->nprops > 0) {
             /* Walk through the properties in the class */

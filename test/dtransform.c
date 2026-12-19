@@ -981,6 +981,20 @@ test_set(void)
     TESTING("H5Pset_data_transform (set with invalid transform 8)");
     INVALID_SET_TEST("(9/5)*x + x^2");
 
+    /* Regression test (P-8): failed H5Pset_data_transform must preserve existing transform */
+    TESTING("H5Pset_data_transform preserves existing transform on parse error");
+    if (H5Pset_data_transform(dxpl_id, "x + 1") < 0)
+        TEST_ERROR;
+    if (H5Pset_data_transform(dxpl_id, "invalid +++") >= 0)
+        FAIL_PUTS_ERROR("    ERROR: Invalid data transform unexpectedly succeeded\n");
+    {
+        char    got_expr[32] = {0};
+        ssize_t got_len      = H5Pget_data_transform(dxpl_id, got_expr, sizeof(got_expr));
+        if (got_len < 0 || strcmp(got_expr, "x + 1") != 0)
+            FAIL_PUTS_ERROR("    ERROR: Previous data transform was not preserved after error\n");
+    }
+    PASSED();
+
     H5Eset_auto2(H5E_DEFAULT, func, NULL);
 
     if (H5Pclose(dxpl_id) < 0)
