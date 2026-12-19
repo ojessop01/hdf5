@@ -3067,8 +3067,9 @@ H5FD__subfiling_translate_io_req_to_iovec(subfiling_context_t *sf_context, size_
         if (subfile_idx == last_subfile_idx) {
             is_last = true;
 
-            /* Add partial segment length if not ending on a stripe boundary */
-            if (final_length < stripe_size) {
+            /* Add partial segment length if not ending on a stripe boundary
+             * (final_length == 0 means single-stripe I/O already accounted for by start_length) */
+            if (final_length > 0 && final_length < stripe_size) {
                 subfile_bytes += final_length;
                 if (num_full_stripes)
                     num_full_stripes--;

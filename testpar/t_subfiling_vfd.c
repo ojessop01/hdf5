@@ -3662,6 +3662,107 @@ parse_subfiling_env_vars(void)
     }
 }
 
+/*-------------------------------------------------------------------------
+ * Function:    test_stripe_aligned_io_and_eof()
+ *
+ * Purpose:     Regression tests for Subfiling VFD:
+ *              - SF-1: single-stripe write aligned to stripe_size with
+ *                num_subfiles >= 2 (final_length == 0 guard in iovec build)
+ *              - SF-2: logical EOF calculation when subfile i < num_subfiles-1
+ *                ends on an exact stripe boundary
+ *-------------------------------------------------------------------------
+ */
+static void
+test_stripe_aligned_io_and_eof(void)
+{
+    const char             *fname = "t_subfiling_stripe_eof_reg.h5";
+    hid_t                   fapl  = H5I_INVALID_HID;
+    hid_t                   ioc   = H5I_INVALID_HID;
+    H5FD_subfiling_config_t cfg;
+    H5FD_t                 *file  = NULL;
+    H5FD_t                 *file2 = NULL;
+    unsigned char          *buf   = NULL;
+    herr_t                  st1;
+    haddr_t                 eof;
+
+    if (MAINPROCESS)
+        TESTING("Subfiling stripe-aligned single-stripe I/O and exact-boundary logical EOF");
+
+    buf = (unsigned char *)malloc((size_t)4096);
+    VRFY((buf != NULL), "malloc 4096");
+
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY((fapl >= 0), "H5Pcreate fapl");
+    VRFY((H5Pset_mpi_params(fapl, comm_g, info_g) >= 0), "H5Pset_mpi_params");
+
+    ioc = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY((ioc >= 0), "H5Pcreate ioc_fapl");
+    VRFY((H5Pset_mpi_params(ioc, comm_g, info_g) >= 0), "H5Pset_mpi_params ioc");
+    VRFY((H5Pset_fapl_ioc(ioc, NULL) >= 0), "H5Pset_fapl_ioc");
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.magic                    = H5FD_SUBFILING_FAPL_MAGIC;
+    cfg.version                  = H5FD_SUBFILING_CURR_FAPL_VERSION;
+    cfg.ioc_fapl_id              = ioc;
+    cfg.require_ioc              = true;
+    cfg.shared_cfg.ioc_selection = SELECT_IOC_ONE_PER_NODE;
+    cfg.shared_cfg.stripe_size   = 4096;
+    cfg.shared_cfg.stripe_count  = 2;
+    VRFY((H5Pset_fapl_subfiling(fapl, &cfg) >= 0), "H5Pset_fapl_subfiling");
+
+    file = H5FDopen(fname, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl, HADDR_UNDEF);
+    VRFY((file != NULL), "H5FDopen RW");
+    VRFY((H5FDset_eoa(file, H5FD_MEM_DRAW, (haddr_t)16384) >= 0), "H5FDset_eoa");
+
+    memset(buf, 0x42, (size_t)4096);
+
+    /* SF-1: single-stripe aligned write of exact stripe_size (4096) with 2 subfiles */
+    H5E_BEGIN_TRY
+    {
+        st1 = H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, (size_t)4096, buf);
+    }
+    H5E_END_TRY
+    if (st1 < 0) {
+        if (MAINPROCESS)
+            printf("FAILED: SF-1 H5FDwrite(addr=0, size=4096) returned %d (expected >= 0)\n", (int)st1);
+        nerrors++;
+    }
+
+    /* Ensure subfile 0 reaches exact 4096-byte stripe boundary even if SF-1 failed */
+    VRFY((H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, (size_t)4095, buf) >= 0), "H5FDwrite 4095");
+    VRFY((H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)4095, (size_t)1, buf) >= 0), "H5FDwrite +1");
+    VRFY((H5FDclose(file) >= 0), "H5FDclose RW");
+
+    /* SF-2: reopen and verify logical EOF == 4096 (not 8192) */
+    file2 = H5FDopen(fname, H5F_ACC_RDONLY, fapl, HADDR_UNDEF);
+    VRFY((file2 != NULL), "H5FDopen RO");
+    eof = H5FDget_eof(file2, H5FD_MEM_DRAW);
+    if (eof != (haddr_t)4096) {
+        if (MAINPROCESS)
+            printf("FAILED: SF-2 H5FDget_eof returned %llu (expected 4096)\n", (unsigned long long)eof);
+        nerrors++;
+    }
+    VRFY((H5FDclose(file2) >= 0), "H5FDclose RO");
+
+    MPI_Barrier(comm_g);
+    H5E_BEGIN_TRY
+    {
+        H5FDdelete(fname, fapl);
+    }
+    H5E_END_TRY
+    MPI_Barrier(comm_g);
+
+    VRFY((H5Pclose(ioc) >= 0 && H5Pclose(fapl) >= 0), "close plists");
+    free(buf);
+
+    if (MAINPROCESS) {
+        if (st1 >= 0 && eof == (haddr_t)4096)
+            PASSED();
+        else
+            H5_FAILED();
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3823,6 +3924,9 @@ main(int argc, char **argv)
     num_iocs_g = (ioc_per_node_g > 0) ? (int)ioc_per_node_g * num_nodes_g : num_nodes_g;
     if (num_iocs_g > mpi_size)
         num_iocs_g = mpi_size;
+
+    test_stripe_aligned_io_and_eof();
+    MPI_Barrier(comm_g);
 
     for (size_t i = 0; i < ARRAY_SIZE(tests); i++) {
         if (MPI_SUCCESS == (mpi_code_g = MPI_Barrier(comm_g))) {
