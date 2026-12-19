@@ -568,7 +568,9 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
     /* Check args */
     assert(space && H5S_SEL_HYPERSLABS == H5S_GET_SELECT_TYPE(space));
     assert(iter);
-    assert(space->select.sel_info.hslab->unlim_dim < 0);
+    if (space->select.sel_info.hslab->unlim_dim >= 0)
+        HGOTO_ERROR(H5E_DATASPACE, H5E_UNSUPPORTED, FAIL,
+                    "cannot iterate over an unlimited hyperslab selection");
 
     /* Initialize the hyperslab iterator's rank */
     iter->u.hyp.iter_rank = 0;

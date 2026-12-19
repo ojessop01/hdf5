@@ -1155,7 +1155,7 @@ H5S_select_iter_init(H5S_sel_iter_t *sel_iter, H5S_t *space, size_t elmt_size, u
 
     /* Call initialization routine for selection type */
     ret_value = (*space->select.type->iter_init)(space, sel_iter);
-    assert(sel_iter->type);
+    assert(ret_value < 0 || sel_iter->type);
 
     FUNC_LEAVE_NOAPI(ret_value)
 } /* end H5S_select_iter_init() */
@@ -2871,9 +2871,10 @@ done:
 hid_t
 H5Ssel_iter_create(hid_t space_id, size_t elmt_size, unsigned flags)
 {
-    H5S_t          *space;     /* Dataspace with selection to iterate over */
-    H5S_sel_iter_t *sel_iter;  /* Selection iterator created */
-    hid_t           ret_value; /* Return value */
+    H5S_t          *space;                        /* Dataspace with selection to iterate over */
+    H5S_sel_iter_t *sel_iter  = NULL;             /* Selection iterator created */
+    bool            iter_init = false;            /* Whether iterator was initialized */
+    hid_t           ret_value = H5I_INVALID_HID;  /* Return value */
 
     FUNC_ENTER_API(H5I_INVALID_HID)
 
@@ -2895,6 +2896,7 @@ H5Ssel_iter_create(hid_t space_id, size_t elmt_size, unsigned flags)
     /* Initialize the selection iterator */
     if (H5S_select_iter_init(sel_iter, space, elmt_size, flags) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, H5I_INVALID_HID, "unable to initialize selection iterator");
+    iter_init = true;
 
     /* Register */
     if ((ret_value = H5I_register(H5I_SPACE_SEL_ITER, sel_iter, true)) < 0)
@@ -2902,6 +2904,14 @@ H5Ssel_iter_create(hid_t space_id, size_t elmt_size, unsigned flags)
                     "unable to register dataspace selection iterator ID");
 
 done:
+    if (ret_value < 0) {
+        if (iter_init && H5S_SELECT_ITER_RELEASE(sel_iter) < 0)
+            HDONE_ERROR(H5E_DATASPACE, H5E_CANTRELEASE, H5I_INVALID_HID,
+                        "unable to release selection iterator");
+        if (sel_iter)
+            sel_iter = H5FL_FREE(H5S_sel_iter_t, sel_iter);
+    }
+
     FUNC_LEAVE_API(ret_value)
 } /* end H5Ssel_iter_create() */
 
@@ -3085,6 +3095,7 @@ herr_t
 H5Ssel_iter_reset(hid_t sel_iter_id, hid_t space_id)
 {
     H5S_sel_iter_t *sel_iter;
+    H5S_sel_iter_t *new_iter = NULL;
     H5S_t          *space;
     herr_t          ret_value = SUCCEED;
 
@@ -3096,16 +3107,22 @@ H5Ssel_iter_reset(hid_t sel_iter_id, hid_t space_id)
     if (NULL == (space = (H5S_t *)H5I_object_verify(space_id, H5I_DATASPACE)))
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "not a dataspace");
 
-    /* Call selection type-specific release routine */
-    if (H5S_SELECT_ITER_RELEASE(sel_iter) < 0)
-        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTRELEASE, FAIL,
-                    "problem releasing a selection iterator's type-specific info");
-
-    /* Simply re-initialize iterator */
-    if (H5S_select_iter_init(sel_iter, space, sel_iter->elmt_size, sel_iter->flags) < 0)
+    /* Initialize replacement iterator first so sel_iter stays valid on error */
+    if (NULL == (new_iter = (H5S_sel_iter_t *)H5MM_calloc(sizeof(H5S_sel_iter_t))))
+        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTALLOC, FAIL, "can't allocate temporary selection iterator");
+    if (H5S_select_iter_init(new_iter, space, sel_iter->elmt_size, sel_iter->flags) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "unable to re-initialize selection iterator");
 
+    /* Release previous iterator state and swap in the new iterator */
+    if (H5S_SELECT_ITER_RELEASE(sel_iter) < 0) {
+        (void)H5S_SELECT_ITER_RELEASE(new_iter);
+        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTRELEASE, FAIL,
+                    "problem releasing a selection iterator's type-specific info");
+    }
+    *sel_iter = *new_iter;
+
 done:
+    H5MM_xfree(new_iter);
     FUNC_LEAVE_API(ret_value)
 } /* end H5Ssel_iter_reset() */
 
