@@ -83,6 +83,8 @@ static herr_t H5Z__scaleoffset_decompress_one_atomic(unsigned char *data, size_t
 static void   H5Z__scaleoffset_compress_one_atomic(unsigned char *data, size_t data_offset,
                                                    unsigned char *buffer, size_t *j, unsigned *bits_to_fill,
                                                    parms_atomic p);
+static void   H5Z__scaleoffset_decompress_fast(unsigned char *data, unsigned d_nelmts,
+                                               const unsigned char *buffer, parms_atomic p);
 static herr_t H5Z__scaleoffset_decompress(unsigned char *data, unsigned d_nelmts, unsigned char *buffer,
                                           size_t buf_size, parms_atomic p);
 static void   H5Z__scaleoffset_compress(unsigned char *data, unsigned d_nelmts, unsigned char *buffer,
@@ -713,26 +715,24 @@ done:
 /* Modify values of data in postdecompression if fill value defined for floating-point type */
 #define H5Z_scaleoffset_modify_3(i, type, pow_fun, buf, d_nelmts, filval, minbits, min, D_val)               \
     do {                                                                                                     \
+        const type scale = pow_fun((type)10, (type)D_val);                                                   \
+                                                                                                             \
         if (sizeof(type) == sizeof(int))                                                                     \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] =                                                                                     \
-                    (type)((*(int *)((void *)&buf[i]) == (int)(((unsigned int)1 << minbits) - 1))            \
-                               ? filval                                                                      \
-                               : (type)(*(int *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);  \
+                buf[i] = (type)((*(int *)((void *)&buf[i]) == (int)(((unsigned int)1 << minbits) - 1))       \
+                                    ? filval                                                                 \
+                                    : (type)(*(int *)((void *)&buf[i])) / scale + min);                      \
         else if (sizeof(type) == sizeof(long))                                                               \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] =                                                                                     \
-                    (type)((*(long *)((void *)&buf[i]) == (long)(((unsigned long)1 << minbits) - 1))         \
-                               ? filval                                                                      \
-                               : (type)(*(long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min); \
+                buf[i] = (type)((*(long *)((void *)&buf[i]) == (long)(((unsigned long)1 << minbits) - 1))    \
+                                    ? filval                                                                 \
+                                    : (type)(*(long *)((void *)&buf[i])) / scale + min);                     \
         else if (sizeof(type) == sizeof(long long))                                                          \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] =                                                                                     \
-                    (type)((*(long long *)((void *)&buf[i]) ==                                               \
-                            (long long)(((unsigned long long)1 << minbits) - 1))                             \
-                               ? filval                                                                      \
-                               : (type)(*(long long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) +  \
-                                     min);                                                                   \
+                buf[i] = (type)((*(long long *)((void *)&buf[i]) ==                                          \
+                                 (long long)(((unsigned long long)1 << minbits) - 1))                        \
+                                    ? filval                                                                 \
+                                    : (type)(*(long long *)((void *)&buf[i])) / scale + min);                \
         else                                                                                                 \
             HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "cannot find matched integer datatype");               \
     } while (0)
@@ -740,15 +740,17 @@ done:
 /* Modify values of data in postdecompression if fill value undefined for floating-point type */
 #define H5Z_scaleoffset_modify_4(i, type, pow_fun, buf, d_nelmts, min, D_val)                                \
     do {                                                                                                     \
+        const type scale = pow_fun((type)10, (type)D_val);                                                   \
+                                                                                                             \
         if (sizeof(type) == sizeof(int))                                                                     \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] = ((type)(*(int *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);         \
+                buf[i] = ((type)(*(int *)((void *)&buf[i])) / scale + min);                                  \
         else if (sizeof(type) == sizeof(long))                                                               \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] = ((type)(*(long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);        \
+                buf[i] = ((type)(*(long *)((void *)&buf[i])) / scale + min);                                 \
         else if (sizeof(type) == sizeof(long long))                                                          \
             for (i = 0; i < d_nelmts; i++)                                                                   \
-                buf[i] = ((type)(*(long long *)((void *)&buf[i])) / pow_fun((type)10, (type)D_val) + min);   \
+                buf[i] = ((type)(*(long long *)((void *)&buf[i])) / scale + min);                            \
         else                                                                                                 \
             HGOTO_ERROR(H5E_PLINE, H5E_BADTYPE, FAIL, "cannot find matched integer datatype");               \
     } while (0)
@@ -1747,6 +1749,56 @@ done:
     FUNC_LEAVE_NOAPI(ret_value)
 }
 
+/*-------------------------------------------------------------------------
+ * Function:    H5Z__scaleoffset_decompress_fast
+ *
+ * Purpose:     Decompresses a buffer of values one whole value at a time.
+ *              Gives the same result as calling
+ *              H5Z__scaleoffset_decompress_one_atomic() for each value.
+ *
+ *              The caller must check that the datatype is at most 8 bytes,
+ *              that minbits is at most 56, and that the buffer holds all
+ *              the values.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+H5Z__scaleoffset_decompress_fast(unsigned char *data, unsigned d_nelmts, const unsigned char *buffer,
+                                 parms_atomic p)
+{
+    uint64_t bits  = 0; /* bits read from the buffer, the unused ones in the lowest nbits bits */
+    unsigned nbits = 0; /* number of unused bits in bits */
+    uint64_t mask  = ((uint64_t)1 << p.minbits) - 1;
+    uint64_t value = 0;
+    size_t   j     = 0; /* index of the next byte in buffer */
+    unsigned i, k;
+
+    FUNC_ENTER_PACKAGE_NOERR
+
+    for (i = 0; i < d_nelmts; i++) {
+        /* Read the bits of the next value (at most 56 + 7 bits are held) */
+        while (nbits < p.minbits) {
+            bits = (bits << 8) | buffer[j++];
+            nbits += 8;
+        }
+        nbits -= p.minbits;
+        value = (bits >> nbits) & mask;
+
+        /* Store the value in memory byte order */
+        for (k = 0; k < p.size; k++) {
+            if (p.mem_order == H5Z_SCALEOFFSET_ORDER_LE)
+                data[k] = (unsigned char)(value >> (8 * k));
+            else
+                data[p.size - 1 - k] = (unsigned char)(value >> (8 * k));
+        }
+        data += p.size;
+    }
+
+    FUNC_LEAVE_NOAPI_VOID
+} /* end H5Z__scaleoffset_decompress_fast() */
+
 static herr_t
 H5Z__scaleoffset_decompress(unsigned char *data, unsigned d_nelmts, unsigned char *buffer, size_t buf_size,
                             parms_atomic p)
@@ -1767,10 +1819,15 @@ H5Z__scaleoffset_decompress(unsigned char *data, unsigned d_nelmts, unsigned cha
     j            = 0;
     bits_to_fill = sizeof(unsigned char) * 8;
 
-    /* decompress */
-    for (i = 0; i < d_nelmts; i++)
-        if (H5Z__scaleoffset_decompress_one_atomic(data, i * p.size, buffer, buf_size, &j, &bits_to_fill, p))
-            HGOTO_ERROR(H5E_PLINE, H5E_BADVALUE, FAIL, "Scaleoffset decompression failed");
+    /* decompress, with the faster code when the values fit in 64 bits and
+     * the buffer holds all of them */
+    if (p.size <= 8 && p.minbits <= 56 && ((uint64_t)d_nelmts * p.minbits + 7) / 8 <= (uint64_t)buf_size)
+        H5Z__scaleoffset_decompress_fast(data, d_nelmts, buffer, p);
+    else
+        for (i = 0; i < d_nelmts; i++)
+            if (H5Z__scaleoffset_decompress_one_atomic(data, i * p.size, buffer, buf_size, &j, &bits_to_fill,
+                                                       p))
+                HGOTO_ERROR(H5E_PLINE, H5E_BADVALUE, FAIL, "Scaleoffset decompression failed");
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)

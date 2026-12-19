@@ -5551,6 +5551,135 @@ error:
 } /* end test_scaleoffset_int_2() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_scaleoffset_int_minbits
+ *
+ * Purpose:     Tests the scale-offset filter with integers of 1, 2, 4 and
+ *              8 bytes whose values need from 1 bit up to almost the full
+ *              size to store, in both byte orders. The number of values is
+ *              not a multiple of the chunk size.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_scaleoffset_int_minbits(hid_t file)
+{
+    const hid_t   file_types[4] = {H5T_NATIVE_INT8, H5T_NATIVE_INT16, H5T_NATIVE_INT32, H5T_NATIVE_INT64};
+    const size_t  nbits[15]     = {1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 55, 56, 57, 62};
+    const hsize_t size[1]       = {1001};
+    const hsize_t chunk_size[1] = {256};
+    hid_t         datatype      = H5I_INVALID_HID;
+    hid_t         space         = H5I_INVALID_HID;
+    hid_t         dc            = H5I_INVALID_HID;
+    hid_t         dataset       = H5I_INVALID_HID;
+    int64_t      *orig_data     = NULL;
+    int64_t      *new_data      = NULL;
+    uint64_t      range;
+    char          name[64];
+    size_t        type_size, i;
+    int           t, n, big_endian;
+
+    TESTING("    scaleoffset integers of many value ranges");
+
+    if (NULL == (orig_data = (int64_t *)malloc((size_t)size[0] * sizeof(int64_t))))
+        goto error;
+    if (NULL == (new_data = (int64_t *)malloc((size_t)size[0] * sizeof(int64_t))))
+        goto error;
+
+    if ((space = H5Screate_simple(1, size, NULL)) < 0)
+        goto error;
+    if ((dc = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        goto error;
+    if (H5Pset_chunk(dc, 1, chunk_size) < 0)
+        goto error;
+    if (H5Pset_scaleoffset(dc, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT) < 0)
+        goto error;
+
+    for (t = 0; t < 4; t++) {
+        type_size = H5Tget_size(file_types[t]);
+        for (n = 0; n < 15 && nbits[n] < 8 * type_size; n++)
+            for (big_endian = 0; big_endian < 2; big_endian++) {
+                if (type_size == 1 && big_endian)
+                    continue;
+
+                /* Values from -2^(nbits-1) to 2^(nbits-1) - 1, so that every
+                 * chunk needs nbits bits per value */
+                range = (uint64_t)1 << nbits[n];
+                for (i = 0; i < (size_t)size[0]; i++)
+                    orig_data[i] =
+                        (int64_t)(((uint64_t)i * 0x9E3779B97F4A7C15ULL) % range) - (int64_t)(range / 2);
+                for (i = 0; i < (size_t)size[0]; i += (size_t)chunk_size[0]) {
+                    orig_data[i]     = -(int64_t)(range / 2);
+                    orig_data[i + 1] = (int64_t)(range / 2) - 1;
+                }
+
+                if ((datatype = H5Tcopy(file_types[t])) < 0)
+                    goto error;
+                if (big_endian && H5Tset_order(datatype, H5T_ORDER_BE) < 0)
+                    goto error;
+
+                snprintf(name, sizeof(name), "scaleoffset_int_minbits_%zu_%zu_%d", type_size, nbits[n],
+                         big_endian);
+                if ((dataset = H5Dcreate2(file, name, datatype, space, H5P_DEFAULT, dc, H5P_DEFAULT)) < 0)
+                    goto error;
+                if (H5Dwrite(dataset, H5T_NATIVE_INT64, H5S_ALL, H5S_ALL, H5P_DEFAULT, orig_data) < 0)
+                    goto error;
+
+                /* Close and reopen the dataset, so the data are read from the
+                 * file and decompressed rather than taken from the chunk cache */
+                if (H5Dclose(dataset) < 0)
+                    goto error;
+                if ((dataset = H5Dopen2(file, name, H5P_DEFAULT)) < 0)
+                    goto error;
+                if (H5Dread(dataset, H5T_NATIVE_INT64, H5S_ALL, H5S_ALL, H5P_DEFAULT, new_data) < 0)
+                    goto error;
+
+                for (i = 0; i < (size_t)size[0]; i++)
+                    if (new_data[i] != orig_data[i]) {
+                        H5_FAILED();
+                        printf("    Read different values than written.\n");
+                        printf("    Size %zu, %zu bits, %s endian, index %zu: read %lld, expected %lld\n",
+                               type_size, nbits[n], big_endian ? "big" : "little", i, (long long)new_data[i],
+                               (long long)orig_data[i]);
+                        goto error;
+                    }
+
+                if (H5Dclose(dataset) < 0)
+                    goto error;
+                if (H5Tclose(datatype) < 0)
+                    goto error;
+            }
+    }
+
+    if (H5Pclose(dc) < 0)
+        goto error;
+    if (H5Sclose(space) < 0)
+        goto error;
+    free(orig_data);
+    free(new_data);
+
+    PASSED();
+
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dataset);
+        H5Tclose(datatype);
+        H5Pclose(dc);
+        H5Sclose(space);
+    }
+    H5E_END_TRY
+    free(orig_data);
+    free(new_data);
+    return FAIL;
+} /* end test_scaleoffset_int_minbits() */
+
+/*-------------------------------------------------------------------------
  * Function:    test_scaleoffset_float
  *
  * Purpose:     Tests the float datatype for scaleoffset filter, with fill
@@ -22747,6 +22876,7 @@ main(void)
                     nerrors += (test_nbit_flt_size(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_int(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_int_2(file) < 0 ? 1 : 0);
+                    nerrors += (test_scaleoffset_int_minbits(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_float(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_float_2(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_double(file) < 0 ? 1 : 0);
