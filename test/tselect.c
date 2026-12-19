@@ -16191,9 +16191,8 @@ test_select_hyper_serialize_scalar(void)
 } /* test_select_hyper_serialize_scalar() */
 
 static herr_t
-test_select_iter_32d_cb(void H5_ATTR_UNUSED *elem, hid_t H5_ATTR_UNUSED type_id,
-                        unsigned H5_ATTR_UNUSED ndim, const hsize_t H5_ATTR_UNUSED *point,
-                        void H5_ATTR_UNUSED *op_data)
+test_select_iter_32d_cb(void H5_ATTR_UNUSED *elem, hid_t H5_ATTR_UNUSED type_id, unsigned H5_ATTR_UNUSED ndim,
+                        const hsize_t H5_ATTR_UNUSED *point, void H5_ATTR_UNUSED *op_data)
 {
     return 0;
 }
@@ -16354,8 +16353,8 @@ test_select_point_and_select_fixes(void)
         hsize_t  b7[1]     = {7};
         hsize_t  b2[1]     = {2};
         hsize_t  hstart[1] = {0}, hstride[1] = {4}, hcount[1] = {2}, hblock[1] = {2};
-        hssize_t hoff[1]   = {10};
-        hsize_t  hb1[1]    = {14}, hb2[1] = {15};
+        hssize_t hoff[1] = {10};
+        hsize_t  hb1[1] = {14}, hb2[1] = {15};
         htri_t   hit;
         hid_t    sid;
 
@@ -16714,7 +16713,8 @@ test_select(void H5_ATTR_UNUSED *params)
     /* Test serialization of a hyperslab selection on a scalar extent */
     test_select_hyper_serialize_scalar();
 
-    /* Regression tests for point selections, offsets, 32D iterate, project_intersection, and sel_iter_reset */
+    /* Regression tests for point selections, offsets, 32D iterate, project_intersection, and sel_iter_reset
+     */
     test_select_point_and_select_fixes();
 
 } /* test_select() */

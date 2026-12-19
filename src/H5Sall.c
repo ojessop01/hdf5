@@ -734,7 +734,7 @@ H5S__all_bounds(const H5S_t *space, hsize_t *start, hsize_t *end)
             start[i] = 0;
             end[i]   = space->extent.size[i] - 1;
         } /* end for */
-    } /* end else */
+    }     /* end else */
 
     FUNC_LEAVE_NOAPI(ret_value)
 } /* end H5S__all_bounds() */
