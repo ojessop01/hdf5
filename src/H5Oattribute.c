@@ -985,9 +985,9 @@ H5O__attr_rename_mod_cb(H5O_t *oh, H5O_mesg_t *mesg /*in,out*/, unsigned H5_ATTR
 
     /* Find correct attribute message to rename */
     if (strcmp(((H5A_t *)mesg->native)->shared->name, udata->old_name) == 0) {
-        uint8_t  old_version = ((H5A_t *)mesg->native)->shared->version; /* Old version of the attribute */
-        char    *old_name    = ((H5A_t *)mesg->native)->shared->name;    /* Preserve old name until commit */
-        char    *new_name_dup = NULL;
+        uint8_t old_version  = ((H5A_t *)mesg->native)->shared->version; /* Old version of the attribute */
+        char   *old_name     = ((H5A_t *)mesg->native)->shared->name;    /* Preserve old name until commit */
+        char   *new_name_dup = NULL;
 
         if (strlen(udata->new_name) + 1 > UINT16_MAX)
             HGOTO_ERROR(H5E_ATTR, H5E_BADVALUE, H5_ITER_ERROR,

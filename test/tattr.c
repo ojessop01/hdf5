@@ -11972,19 +11972,19 @@ test_attr_delete_last_dense(hid_t fcpl, hid_t fapl)
 static void
 test_attr_max_name_and_rename(void)
 {
-    const char *f_a21a      = "tattr_reg_a21a.h5";
-    const char *f_a21b      = "tattr_reg_a21b.h5";
-    const char *long_name1  = "long_shared_attribute_name_exceeding_60_bytes_threshold_xxxx";
-    const char *long_name2  = "other_shared_attribute_name_exceeding_60_bytes_threshold_yyy";
-    char       *oversize    = NULL;
-    hid_t       fid         = H5I_INVALID_HID;
-    hid_t       gid1        = H5I_INVALID_HID;
-    hid_t       gid2        = H5I_INVALID_HID;
-    hid_t       sid         = H5I_INVALID_HID;
-    hid_t       aid         = H5I_INVALID_HID;
-    hid_t       fcpl        = H5I_INVALID_HID;
-    hid_t       fapl        = H5I_INVALID_HID;
-    hid_t       gcpl        = H5I_INVALID_HID;
+    const char *f_a21a     = "tattr_reg_a21a.h5";
+    const char *f_a21b     = "tattr_reg_a21b.h5";
+    const char *long_name1 = "long_shared_attribute_name_exceeding_60_bytes_threshold_xxxx";
+    const char *long_name2 = "other_shared_attribute_name_exceeding_60_bytes_threshold_yyy";
+    char       *oversize   = NULL;
+    hid_t       fid        = H5I_INVALID_HID;
+    hid_t       gid1       = H5I_INVALID_HID;
+    hid_t       gid2       = H5I_INVALID_HID;
+    hid_t       sid        = H5I_INVALID_HID;
+    hid_t       aid        = H5I_INVALID_HID;
+    hid_t       fcpl       = H5I_INVALID_HID;
+    hid_t       fapl       = H5I_INVALID_HID;
+    hid_t       gcpl       = H5I_INVALID_HID;
     int         val1 = 1, val2 = 2, val7 = 7, rval = 0;
     herr_t      ret;
 
