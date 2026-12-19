@@ -1267,9 +1267,15 @@ H5P_set_driver_by_name(H5P_genplist_t *plist, const char *driver_name, const cha
         HGOTO_ERROR(H5E_PLIST, H5E_CANTSET, FAIL, "can't set driver info");
 
 done:
-    if (ret_value < 0) {
-        if (new_driver_id >= 0 && H5I_dec_app_ref(new_driver_id) < 0)
-            HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+    if (new_driver_id >= 0) {
+        if (app_ref) {
+            if (H5I_dec_app_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
+        else {
+            if (H5I_dec_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
     }
 
     FUNC_LEAVE_NOAPI(ret_value)
@@ -1354,9 +1360,15 @@ H5P_set_driver_by_value(H5P_genplist_t *plist, H5FD_class_value_t driver_value, 
         HGOTO_ERROR(H5E_PLIST, H5E_CANTSET, FAIL, "can't set driver info");
 
 done:
-    if (ret_value < 0) {
-        if (new_driver_id >= 0 && H5I_dec_app_ref(new_driver_id) < 0)
-            HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+    if (new_driver_id >= 0) {
+        if (app_ref) {
+            if (H5I_dec_app_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
+        else {
+            if (H5I_dec_ref(new_driver_id) < 0)
+                HDONE_ERROR(H5E_PLIST, H5E_CANTDEC, FAIL, "can't decrement count on VFD ID");
+        }
     }
 
     FUNC_LEAVE_NOAPI(ret_value)
