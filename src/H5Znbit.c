@@ -973,7 +973,7 @@ H5Z__filter_nbit(unsigned flags, size_t cd_nelmts, const unsigned cd_values[], s
      * Reject a NULL array or one shorter than that to avoid a bad
      * dereference.
      */
-    if (cd_values == NULL || cd_nelmts < 5)
+    if (cd_values == NULL || cd_nelmts < 2)
         HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, 0, "invalid nbit parameters");
 
     if (cd_nelmts != cd_values[0])
@@ -984,6 +984,9 @@ H5Z__filter_nbit(unsigned flags, size_t cd_nelmts, const unsigned cd_values[], s
      */
     if (cd_values[1])
         HGOTO_DONE(nbytes);
+
+    if (cd_nelmts < 5)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, 0, "invalid nbit parameters");
 
     /* copy a filter parameter to d_nelmts */
     d_nelmts = cd_values[2];
