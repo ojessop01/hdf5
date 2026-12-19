@@ -494,8 +494,8 @@ done:
  */
 static herr_t
 H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s_elem, uint8_t *d_elem,
-                       size_t s_part_off, size_t d_part_off, const H5T_conv_ctx_t *conv_ctx,
-                       uint8_t *src_rev, bool *exception_handled)
+                       size_t s_part_off, size_t d_part_off, const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev,
+                       bool *exception_handled)
 {
     uint8_t       *s          = s_elem + s_part_off;
     uint8_t       *d          = d_elem + d_part_off;
@@ -724,7 +724,8 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s_elem, 
                     {
                         except_ret = (conv_ctx->u.conv.cb_struct.func)(
                             H5T_CONV_EXCEPT_RANGE_HI, conv_ctx->u.conv.src_type_id,
-                            conv_ctx->u.conv.dst_type_id, src_rev, d_elem, conv_ctx->u.conv.cb_struct.user_data);
+                            conv_ctx->u.conv.dst_type_id, src_rev, d_elem,
+                            conv_ctx->u.conv.cb_struct.user_data);
                     }
                 H5_AFTER_USER_CB(FAIL)
             }
