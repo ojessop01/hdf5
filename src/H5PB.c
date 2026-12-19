@@ -788,6 +788,10 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                 if (page_entry->addr >= addr + size)
                     break;
 
+                /* The skip list may have gaps where intermediate pages are not cached */
+                if (page_entry->addr > search_addr)
+                    continue;
+
                 assert(page_entry->addr == search_addr);
 
                 if (page_entry->is_dirty) {
@@ -816,9 +820,9 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                     } /* end else-if */
                     /* copy the entire fully accessed pages */
                     else {
-                        offset = i * page_buf->page_size;
+                        offset = search_addr - addr;
 
-                        H5MM_memcpy((uint8_t *)buf + (i * page_buf->page_size), page_entry->page_buf_ptr,
+                        H5MM_memcpy((uint8_t *)buf + offset, page_entry->page_buf_ptr,
                                     page_buf->page_size);
                     } /* end else */
                 }     /* end if */
