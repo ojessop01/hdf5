@@ -575,21 +575,189 @@ H5R__equal(const H5R_ref_priv_t *ref1, const H5R_ref_priv_t *ref2)
     if (0 != memcmp(&ref1->info.obj.token, &ref2->info.obj.token, ref1->token_size))
         HGOTO_DONE(false);
 
-    /* Compare filenames */
+    /* Compare filenames (or underlying files for in-memory references) */
     if ((ref1->info.obj.filename && (NULL == ref2->info.obj.filename)) ||
         ((NULL == ref1->info.obj.filename) && ref2->info.obj.filename))
         HGOTO_DONE(false);
-    if (ref1->info.obj.filename && ref1->info.obj.filename &&
-        (0 != strcmp(ref1->info.obj.filename, ref2->info.obj.filename)))
-        HGOTO_DONE(false);
+    if (ref1->info.obj.filename && ref2->info.obj.filename) {
+        if (0 != strcmp(ref1->info.obj.filename, ref2->info.obj.filename))
+            HGOTO_DONE(false);
+    }
+    else if (ref1->loc_id != ref2->loc_id) {
+        H5VL_object_t       *vol1, *vol2;
+        H5VL_file_get_args_t vol_args;
+        size_t               len1 = 0, len2 = 0;
+        char                *name1 = NULL, *name2 = NULL;
+        bool                 same_file = false;
+
+        if (H5I_INVALID_HID == ref1->loc_id || H5I_INVALID_HID == ref2->loc_id)
+            HGOTO_DONE(false);
+        if (NULL == (vol1 = H5VL_vol_object(ref1->loc_id)) ||
+            NULL == (vol2 = H5VL_vol_object(ref2->loc_id)))
+            HGOTO_DONE(false);
+        if (H5VL_OBJ_CONNECTOR(vol1) != H5VL_OBJ_CONNECTOR(vol2))
+            HGOTO_DONE(false);
+
+        vol_args.op_type                     = H5VL_FILE_GET_NAME;
+        vol_args.args.get_name.type          = H5I_get_type(ref1->loc_id);
+        vol_args.args.get_name.buf_size      = 0;
+        vol_args.args.get_name.buf           = NULL;
+        vol_args.args.get_name.file_name_len = &len1;
+        if (H5VL_file_get(vol1, &vol_args, H5P_DATASET_XFER_DEFAULT, H5_REQUEST_NULL) < 0)
+            HGOTO_ERROR(H5E_REFERENCE, H5E_CANTGET, FAIL, "unable to get file name");
+
+        vol_args.args.get_name.type          = H5I_get_type(ref2->loc_id);
+        vol_args.args.get_name.file_name_len = &len2;
+        if (H5VL_file_get(vol2, &vol_args, H5P_DATASET_XFER_DEFAULT, H5_REQUEST_NULL) < 0)
+            HGOTO_ERROR(H5E_REFERENCE, H5E_CANTGET, FAIL, "unable to get file name");
+
+        if (len1 != len2)
+            HGOTO_DONE(false);
+
+        if (NULL == (name1 = (char *)H5MM_malloc(len1 + 1)) ||
+            NULL == (name2 = (char *)H5MM_malloc(len2 + 1))) {
+            H5MM_xfree(name1);
+            H5MM_xfree(name2);
+            HGOTO_ERROR(H5E_REFERENCE, H5E_CANTALLOC, FAIL, "can't allocate file name buffers");
+        }
+
+        vol_args.args.get_name.type          = H5I_get_type(ref1->loc_id);
+        vol_args.args.get_name.buf_size      = len1 + 1;
+        vol_args.args.get_name.buf           = name1;
+        vol_args.args.get_name.file_name_len = &len1;
+        if (H5VL_file_get(vol1, &vol_args, H5P_DATASET_XFER_DEFAULT, H5_REQUEST_NULL) >= 0) {
+            vol_args.args.get_name.type          = H5I_get_type(ref2->loc_id);
+            vol_args.args.get_name.buf_size      = len2 + 1;
+            vol_args.args.get_name.buf           = name2;
+            vol_args.args.get_name.file_name_len = &len2;
+            if (H5VL_file_get(vol2, &vol_args, H5P_DATASET_XFER_DEFAULT, H5_REQUEST_NULL) >= 0)
+                same_file = (0 == strcmp(name1, name2));
+        }
+        H5MM_xfree(name1);
+        H5MM_xfree(name2);
+        if (!same_file)
+            HGOTO_DONE(false);
+    }
 
     switch (ref1->type) {
         case H5R_OBJECT2:
             break;
-        case H5R_DATASET_REGION2:
-            if ((ret_value = H5S_extent_equal(ref1->info.reg.space, ref2->info.reg.space)) < 0)
+        case H5R_DATASET_REGION2: {
+            H5S_t       *s1 = ref1->info.reg.space;
+            H5S_t       *s2 = ref2->info.reg.space;
+            H5S_sel_type t1, t2;
+            hssize_t     n1, n2;
+
+            if ((ret_value = H5S_extent_equal(s1, s2)) < 0)
                 HGOTO_ERROR(H5E_REFERENCE, H5E_CANTCOMPARE, FAIL, "cannot compare dataspace extents");
+            if (!ret_value)
+                HGOTO_DONE(false);
+
+            t1 = H5S_GET_SELECT_TYPE(s1);
+            t2 = H5S_GET_SELECT_TYPE(s2);
+            if (t1 != t2)
+                HGOTO_DONE(false);
+
+            n1 = (hssize_t)H5S_GET_SELECT_NPOINTS(s1);
+            n2 = (hssize_t)H5S_GET_SELECT_NPOINTS(s2);
+            if (n1 != n2)
+                HGOTO_DONE(false);
+
+            if (n1 > 0 && (t1 == H5S_SEL_POINTS || t1 == H5S_SEL_HYPERSLABS)) {
+                H5S_sel_iter_t *it1 = NULL, *it2 = NULL;
+                bool            init1 = false, init2 = false;
+                hsize_t         off1[64], off2[64];
+                size_t          len1[64], len2[64];
+                size_t          nseq1 = 0, nseq2 = 0, idx1 = 0, idx2 = 0;
+                size_t          nelem1 = 0, nelem2 = 0;
+                size_t          left1 = (size_t)n1, left2 = (size_t)n2;
+                hsize_t         cur_off1 = 0, cur_off2 = 0;
+                size_t          cur_len1 = 0, cur_len2 = 0;
+
+                if (NULL == (it1 = (H5S_sel_iter_t *)H5MM_calloc(sizeof(H5S_sel_iter_t))) ||
+                    NULL == (it2 = (H5S_sel_iter_t *)H5MM_calloc(sizeof(H5S_sel_iter_t)))) {
+                    H5MM_xfree(it1);
+                    H5MM_xfree(it2);
+                    HGOTO_ERROR(H5E_REFERENCE, H5E_CANTALLOC, FAIL, "cannot allocate selection iterators");
+                }
+
+                if (H5S_select_iter_init(it1, s1, 1, 0) < 0) {
+                    H5MM_xfree(it1);
+                    H5MM_xfree(it2);
+                    HGOTO_ERROR(H5E_REFERENCE, H5E_CANTINIT, FAIL, "cannot initialize selection iterator");
+                }
+                init1 = true;
+                if (H5S_select_iter_init(it2, s2, 1, 0) < 0) {
+                    (void)H5S_SELECT_ITER_RELEASE(it1);
+                    H5MM_xfree(it1);
+                    H5MM_xfree(it2);
+                    HGOTO_ERROR(H5E_REFERENCE, H5E_CANTINIT, FAIL, "cannot initialize selection iterator");
+                }
+                init2 = true;
+
+                while (ret_value == true && (cur_len1 > 0 || idx1 < nseq1 || left1 > 0 || cur_len2 > 0 ||
+                                             idx2 < nseq2 || left2 > 0)) {
+                    if (cur_len1 == 0) {
+                        if (idx1 >= nseq1) {
+                            if (left1 == 0) {
+                                ret_value = false;
+                                break;
+                            }
+                            if (H5S_SELECT_ITER_GET_SEQ_LIST(it1, 64, left1, &nseq1, &nelem1, off1, len1) <
+                                0) {
+                                ret_value = FAIL;
+                                break;
+                            }
+                            left1 -= nelem1;
+                            idx1 = 0;
+                        }
+                        cur_off1 = off1[idx1];
+                        cur_len1 = len1[idx1];
+                        idx1++;
+                    }
+                    if (cur_len2 == 0) {
+                        if (idx2 >= nseq2) {
+                            if (left2 == 0) {
+                                ret_value = false;
+                                break;
+                            }
+                            if (H5S_SELECT_ITER_GET_SEQ_LIST(it2, 64, left2, &nseq2, &nelem2, off2, len2) <
+                                0) {
+                                ret_value = FAIL;
+                                break;
+                            }
+                            left2 -= nelem2;
+                            idx2 = 0;
+                        }
+                        cur_off2 = off2[idx2];
+                        cur_len2 = len2[idx2];
+                        idx2++;
+                    }
+                    if (cur_off1 != cur_off2) {
+                        ret_value = false;
+                        break;
+                    }
+                    {
+                        size_t step = MIN(cur_len1, cur_len2);
+                        cur_off1 += step;
+                        cur_off2 += step;
+                        cur_len1 -= step;
+                        cur_len2 -= step;
+                    }
+                }
+
+                if (init1)
+                    (void)H5S_SELECT_ITER_RELEASE(it1);
+                if (init2)
+                    (void)H5S_SELECT_ITER_RELEASE(it2);
+                H5MM_xfree(it1);
+                H5MM_xfree(it2);
+
+                if (ret_value < 0)
+                    HGOTO_ERROR(H5E_REFERENCE, H5E_CANTCOMPARE, FAIL, "cannot compare region selections");
+            }
             break;
+        }
         case H5R_ATTR:
             assert(ref1->info.attr.name && ref2->info.attr.name);
             if (0 != strcmp(ref1->info.attr.name, ref2->info.attr.name))
