@@ -979,17 +979,22 @@ H5Epause_stack(hid_t stack_id)
     H5E_stack_t *stack;               /* Error stack */
     herr_t       ret_value = SUCCEED; /* Return value */
 
-    FUNC_ENTER_API_INTLOCK(FAIL)
+    /* Don't clear the error stack! */
+    FUNC_ENTER_API_NOCLEAR_INTLOCK(FAIL)
 
     /* Get the correct error stack */
     if (stack_id == H5E_DEFAULT) {
         if (NULL == (stack = H5E__get_my_stack()))
             HGOTO_ERROR(H5E_ERROR, H5E_CANTGET, FAIL, "can't get current error stack");
     } /* end if */
-    else
+    else {
+        /* Only clear the default error stack if operating on a non-default stack */
+        H5E_clear_stack();
+
         /* Get the error stack to operate on */
         if (NULL == (stack = (H5E_stack_t *)H5I_object_verify(stack_id, H5I_ERROR_STACK)))
             HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not an error stack ID");
+    } /* end else */
 
     /* Increment pause counter */
     stack->paused++;
@@ -1013,17 +1018,22 @@ H5Eresume_stack(hid_t stack_id)
     H5E_stack_t *stack;               /* Error stack */
     herr_t       ret_value = SUCCEED; /* Return value */
 
-    FUNC_ENTER_API_INTLOCK(FAIL)
+    /* Don't clear the error stack! */
+    FUNC_ENTER_API_NOCLEAR_INTLOCK(FAIL)
 
     /* Get the correct error stack */
     if (stack_id == H5E_DEFAULT) {
         if (NULL == (stack = H5E__get_my_stack()))
             HGOTO_ERROR(H5E_ERROR, H5E_CANTGET, FAIL, "can't get current error stack");
     } /* end if */
-    else
+    else {
+        /* Only clear the default error stack if operating on a non-default stack */
+        H5E_clear_stack();
+
         /* Get the error stack to operate on */
         if (NULL == (stack = (H5E_stack_t *)H5I_object_verify(stack_id, H5I_ERROR_STACK)))
             HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not an error stack ID");
+    } /* end else */
 
     /* Check for pause/resume imbalance */
     if (0 == stack->paused)
