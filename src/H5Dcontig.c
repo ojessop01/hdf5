@@ -1762,8 +1762,16 @@ H5D__contig_copy(H5F_t *f_src, const H5O_storage_contig_t *storage_src, H5F_t *f
         /* Check for reference datatype */
         if (H5T_get_class(dt_src, false) == H5T_REFERENCE) {
             /* Need to fix values of references when copying across files */
-            if (f_src != f_dst)
+            if (f_src != f_dst) {
                 fix_ref = true;
+
+                /* Ensure buffer size is a multiple of reference element size */
+                if (0 == (src_dt_size = H5T_get_size(dt_src)))
+                    HGOTO_ERROR(H5E_DATASET, H5E_CANTINIT, FAIL, "unable to determine datatype size");
+                if (0 == (nelmts = buf_size / src_dt_size))
+                    HGOTO_ERROR(H5E_DATATYPE, H5E_CANTINIT, FAIL, "element size too large");
+                buf_size = nelmts * src_dt_size;
+            }
         } /* end if */
 
         /* Set the number of bytes to read & write to the buffer size */
@@ -1828,10 +1836,22 @@ H5D__contig_copy(H5F_t *f_src, const H5O_storage_contig_t *storage_src, H5F_t *f
 
             H5MM_memcpy(buf, base_sieve_buf, src_nbytes);
         }
-        else
+        else {
             /* Read raw data from source file */
             if (H5F_block_read(f_src, H5FD_MEM_DRAW, addr_src, src_nbytes, buf) < 0)
                 HGOTO_ERROR(H5E_DATASET, H5E_READERROR, FAIL, "unable to read raw data");
+
+            /* Overlay any overlapping dirty bytes from the open dataset's sieve buffer */
+            if (try_sieve && shared_fo->cache.sieve.sieve_dirty) {
+                haddr_t ov_start = MAX(addr_src, sieve_start);
+                haddr_t ov_end   = MIN(addr_src + src_nbytes, sieve_end);
+
+                if (ov_start < ov_end)
+                    H5MM_memcpy((unsigned char *)buf + (ov_start - addr_src),
+                                shared_fo->cache.sieve.sieve_buf + (ov_start - sieve_start),
+                                (size_t)(ov_end - ov_start));
+            }
+        }
 
         /* Perform datatype conversion, if necessary */
         if (is_vlen) {
@@ -1857,11 +1877,11 @@ H5D__contig_copy(H5F_t *f_src, const H5O_storage_contig_t *storage_src, H5F_t *f
             /* Check for expanding references */
             if (cpy_info->expand_ref) {
                 /* Copy the reference elements */
-                if (H5O_copy_expand_ref(f_src, dt_src, buf, buf_size, f_dst, bkg, cpy_info) < 0)
+                if (H5O_copy_expand_ref(f_src, dt_src, buf, src_nbytes, f_dst, bkg, cpy_info) < 0)
                     HGOTO_ERROR(H5E_DATASET, H5E_CANTCOPY, FAIL, "unable to copy reference attribute");
 
                 /* After fix ref, copy the new reference elements to the buffer to write out */
-                H5MM_memcpy(buf, bkg, buf_size);
+                H5MM_memcpy(buf, bkg, dst_nbytes);
             } /* end if */
             else
                 /* Reset value to zero */
