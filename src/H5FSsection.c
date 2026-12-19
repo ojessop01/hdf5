@@ -72,7 +72,8 @@ static herr_t H5FS__sect_link_rest(H5FS_t *fspace, const H5FS_section_class_t *c
                                    unsigned flags);
 static herr_t H5FS__sect_link(H5FS_t *fspace, H5FS_section_info_t *sect, unsigned flags);
 static herr_t H5FS__sect_merge(H5FS_t *fspace, H5FS_section_info_t **sect, void *op_data);
-static htri_t H5FS__sect_find_node(const H5F_t *f, H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node);
+static htri_t H5FS__sect_find_node(const H5F_t *f, H5FS_t *fspace, hsize_t request,
+                                   H5FS_section_info_t **node);
 static herr_t H5FS__sect_serialize_size(H5FS_t *fspace);
 
 /*********************/

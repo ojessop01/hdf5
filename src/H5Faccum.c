@@ -528,7 +528,7 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                          * replaces the entire remaining accumulator contents. */
                         if (old_offset >= accum->size) {
                             if (size > accum->alloc_size) {
-                                size_t         new_alloc = (size_t)1 << (1 + H5VM_log2_gen((uint64_t)(size - 1)));
+                                size_t new_alloc = (size_t)1 << (1 + H5VM_log2_gen((uint64_t)(size - 1)));
                                 unsigned char *new_buf;
 
                                 if (NULL == (new_buf = H5FL_BLK_REALLOC(meta_accum, accum->buf, new_alloc)))
@@ -571,7 +571,7 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                                 accum->dirty     = true;
                             } /* end else */
                         }
-                    }     /* end if */
+                    } /* end if */
                     /* Check if the new metadata overlaps the end of the current accumulator */
                     else if (addr >= accum->loc && (addr + size) > (accum->loc + accum->size)) {
                         size_t dirty_off; /* Offset of dirty region */
@@ -586,10 +586,11 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                             HGOTO_ERROR(H5E_IO, H5E_CANTRESIZE, FAIL, "can't adjust metadata accumulator");
 
                         /* If H5F__accum_adjust slid accum->loc past addr, the new write
-                         * completely covers the remaining accumulator; reset accumulator to [addr, addr+size). */
+                         * completely covers the remaining accumulator; reset accumulator to [addr,
+                         * addr+size). */
                         if (addr < accum->loc) {
                             if (size > accum->alloc_size) {
-                                size_t         new_alloc = (size_t)1 << (1 + H5VM_log2_gen((uint64_t)(size - 1)));
+                                size_t new_alloc = (size_t)1 << (1 + H5VM_log2_gen((uint64_t)(size - 1)));
                                 unsigned char *new_buf;
 
                                 if (NULL == (new_buf = H5FL_BLK_REALLOC(meta_accum, accum->buf, new_alloc)))
@@ -632,7 +633,7 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                                 accum->dirty     = true;
                             } /* end else */
                         }
-                    }     /* end if */
+                    } /* end if */
                     /* New metadata overlaps both ends of the current accumulator */
                     else {
                         /* Check if we need more buffer space */

@@ -2658,8 +2658,7 @@ test_efc_rdonly_intent(void)
 
     /* Open via explicitly RDONLY external link DAPL and verify writes fail */
     if ((dapl_ro = H5Pcreate(H5P_DATASET_ACCESS)) < 0 ||
-        H5Pset_elink_acc_flags(dapl_ro, H5F_ACC_RDONLY) < 0 ||
-        (d_ro = H5Dopen2(fp, "ext/d", dapl_ro)) < 0)
+        H5Pset_elink_acc_flags(dapl_ro, H5F_ACC_RDONLY) < 0 || (d_ro = H5Dopen2(fp, "ext/d", dapl_ro)) < 0)
         TEST_ERROR;
     H5E_BEGIN_TRY
     {

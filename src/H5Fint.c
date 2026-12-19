@@ -4132,7 +4132,8 @@ H5F__format_convert(H5F_t *f)
         /* Tear down page buffering and VFD paged aggregation before leaving paged strategy */
         if (H5F_PAGED_AGGR(f) || f->shared->page_buf != NULL) {
             if (H5F__flush(f) < 0)
-                HGOTO_ERROR(H5E_FILE, H5E_CANTFLUSH, FAIL, "unable to flush file before disabling page buffer");
+                HGOTO_ERROR(H5E_FILE, H5E_CANTFLUSH, FAIL,
+                            "unable to flush file before disabling page buffer");
             if (H5PB_dest(f->shared) < 0)
                 HGOTO_ERROR(H5E_FILE, H5E_CANTRELEASE, FAIL, "unable to destroy page buffer");
             if (H5FD_set_paged_aggr(f->shared->lf, false) < 0)

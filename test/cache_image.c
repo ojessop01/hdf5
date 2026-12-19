@@ -7784,8 +7784,7 @@ test_cache_image_4byte_addr(bool single_file_vfd)
         TEST_ERROR;
     if ((gcpl = H5Pcreate(H5P_GROUP_CREATE)) < 0 || H5Pset_attr_phase_change(gcpl, 0, 0) < 0)
         TEST_ERROR;
-    if ((gid = H5Gcreate2(fid, "g", H5P_DEFAULT, gcpl, H5P_DEFAULT)) < 0 ||
-        (sid = H5Screate(H5S_SCALAR)) < 0)
+    if ((gid = H5Gcreate2(fid, "g", H5P_DEFAULT, gcpl, H5P_DEFAULT)) < 0 || (sid = H5Screate(H5S_SCALAR)) < 0)
         TEST_ERROR;
     for (i = 0; i < 40; i++) {
         char  nm[32];

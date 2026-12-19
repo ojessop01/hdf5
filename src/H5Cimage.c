@@ -2840,8 +2840,8 @@ H5C__reconstruct_cache_entry(const H5F_t *f, H5C_t *cache_ptr, hsize_t *buf_size
     if (pf_entry_ptr->fd_parent_count > 0) {
         unsigned u; /* Local index variable */
 
-        if (NULL == (pf_entry_ptr->fd_parent_addrs = (haddr_t *)H5MM_malloc(
-                         (size_t)(pf_entry_ptr->fd_parent_count) * sizeof(haddr_t))))
+        if (NULL == (pf_entry_ptr->fd_parent_addrs =
+                         (haddr_t *)H5MM_malloc((size_t)(pf_entry_ptr->fd_parent_count) * sizeof(haddr_t))))
             HGOTO_ERROR(H5E_CACHE, H5E_CANTALLOC, NULL,
                         "memory allocation failed for fd parent addrs buffer");
 
