@@ -1222,8 +1222,11 @@ H5P__dup_prop(H5P_genprop_t *oprop, H5P_prop_within_t type)
             assert(oprop->type == H5P_PROP_WITHIN_CLASS);
             assert(oprop->shared_name == false);
 
-            /* Share the name */
-            prop->shared_name = true;
+            /* Duplicate the name so later H5Punregister() on the class cannot leave
+             * existing property lists holding a dangling name pointer */
+            if (NULL == (prop->name = H5MM_xstrdup(oprop->name)))
+                HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, NULL, "memory allocation failed");
+            prop->shared_name = false;
 
             /* Set the type */
             prop->type = type;
