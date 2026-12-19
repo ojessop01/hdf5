@@ -461,6 +461,7 @@ H5P__dcrt_layout_enc(const void *value, void **_pp, size_t *size)
         if (version > H5D_CRT_LAYOUT_VERSION_0) {
             *(*pp)++ = H5D_CRT_LAYOUT_MAGIC_TYPE;
             *(*pp)++ = (uint8_t)version;
+            *size += 2 * sizeof(uint8_t);
         }
 
         /* Encode layout type */
@@ -527,6 +528,10 @@ H5P__dcrt_layout_enc(const void *value, void **_pp, size_t *size)
         }     /* end if */
     }         /* end if */
     else {
+        /* Size of magic type + version prefix if version > 0 */
+        if (version > H5D_CRT_LAYOUT_VERSION_0)
+            *size += 2 * sizeof(uint8_t);
+
         /* Size of layout type */
         *size += sizeof(uint8_t);
 
