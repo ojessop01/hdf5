@@ -10833,6 +10833,204 @@ run_fp_int_conv(const char *name)
     return nerrors;
 }
 
+static H5T_conv_ret_t
+numeric_edge_conv_cb(H5T_conv_except_t H5_ATTR_UNUSED except_type, hid_t H5_ATTR_UNUSED src_id, hid_t dst_id,
+                     void H5_ATTR_UNUSED *src_buf, void *dst_buf, void *op_data)
+{
+    bool handle_zero = (op_data != NULL);
+    if (handle_zero) {
+        size_t sz = H5Tget_size(dst_id);
+        if (sz > 0)
+            memset(dst_buf, 0, sz);
+        return H5T_CONV_HANDLED;
+    }
+    return H5T_CONV_UNHANDLED;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_numeric_conv_edge_cases
+ *
+ * Purpose:     Regression tests for software/hardware numeric conversion
+ *              edge cases: subnormal rounding carry, integer-to-float
+ *              expo == expo_max NaN, 36-bit float-to-int & -Inf offset,
+ *              complex Inf/NaN & overflow callback pointers, and
+ *              unsigned-to-_Float16 with exception callback.
+ *
+ * Return:      Success:        0
+ *              Failure:        >0
+ *-------------------------------------------------------------------------
+ */
+static int
+test_numeric_conv_edge_cases(void)
+{
+    hid_t dst_id  = H5I_INVALID_HID;
+    hid_t dxpl_id = H5I_INVALID_HID;
+    int   nerrors = 0;
+
+    TESTING("numeric conversion edge cases (subnormal carry, expo_max, 36-bit, complex, f16)");
+
+    /* 1. Subnormal-to-normal rounding carry in float and complex conversion */
+    {
+        double   x = ldexp(1.0 - ldexp(1.0, -11), -14);
+        double   y = ldexp(1.0 - ldexp(1.0, -24), -126);
+        uint8_t  buf[16];
+        uint16_t f16;
+        uint32_t f32;
+        double   cbuf[2] = {x, x};
+        uint8_t *cb      = (uint8_t *)cbuf;
+        uint16_t cr, ci;
+
+        memcpy(buf, &x, sizeof(x));
+        if (H5Tconvert(H5T_IEEE_F64LE, H5T_IEEE_F16LE, 1, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        f16 = (uint16_t)((uint16_t)buf[0] | ((uint16_t)buf[1] << 8));
+        if (f16 != 0x0400)
+            TEST_ERROR;
+
+        memcpy(buf, &y, sizeof(y));
+        if (H5Tconvert(H5T_IEEE_F64LE, H5T_IEEE_F32BE, 1, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        f32 = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) | ((uint32_t)buf[2] << 8) | buf[3];
+        if (f32 != 0x00800000U)
+            TEST_ERROR;
+
+        if (H5Tconvert(H5T_COMPLEX_IEEE_F64LE, H5T_COMPLEX_IEEE_F16LE, 1, cbuf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        cr = (uint16_t)((uint16_t)cb[0] | ((uint16_t)cb[1] << 8));
+        ci = (uint16_t)((uint16_t)cb[2] | ((uint16_t)cb[3] << 8));
+        if (cr != 0x0400 || ci != 0x0400)
+            TEST_ERROR;
+    }
+
+    /* 2. Integer-to-float when biased expo == expo_max must yield +/-Inf, never NaN */
+    {
+        int32_t vals[4] = {65536, 100000, -65536, -100000};
+        uint8_t buf[16];
+
+        memcpy(buf, vals, sizeof(vals));
+        if (H5Tconvert(H5T_NATIVE_INT32, H5T_IEEE_F16BE, 4, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        for (int i = 0; i < 4; i++) {
+            uint16_t bits = (uint16_t)(((uint16_t)buf[2 * i] << 8) | buf[2 * i + 1]);
+            uint16_t exp  = (uint16_t)((bits >> 10) & 0x1FU);
+            uint16_t mant = (uint16_t)(bits & 0x3FFU);
+            if (exp != 0x1FU || mant != 0)
+                TEST_ERROR;
+        }
+    }
+
+    /* 3. Float-to-int: 36-bit integer buffer size and -Inf sign bit with non-zero offset */
+    {
+        uint8_t  buf4[4] = {0};
+        uint8_t  buf8[8] = {0};
+        float    neg_inf = -INFINITY;
+        float    f35     = 34359738368.0f; /* 2^35 */
+        uint32_t raw32   = 0;
+        uint64_t val64   = 0;
+
+        if ((dst_id = H5Tcopy(H5T_STD_I32LE)) < 0)
+            TEST_ERROR;
+        if (H5Tset_precision(dst_id, 16) < 0 || H5Tset_offset(dst_id, 8) < 0)
+            TEST_ERROR;
+        memcpy(buf4, &neg_inf, sizeof(neg_inf));
+        if (H5Tconvert(H5T_IEEE_F32LE, dst_id, 1, buf4, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        memcpy(&raw32, buf4, sizeof(raw32));
+        if (raw32 != 0x00800000U)
+            TEST_ERROR;
+        if (H5Tclose(dst_id) < 0)
+            TEST_ERROR;
+        dst_id = H5I_INVALID_HID;
+
+        if ((dst_id = H5Tcopy(H5T_STD_U64LE)) < 0)
+            TEST_ERROR;
+        if (H5Tset_precision(dst_id, 36) < 0 || H5Tset_offset(dst_id, 0) < 0)
+            TEST_ERROR;
+        memcpy(buf8, &f35, sizeof(f35));
+        if (H5Tconvert(H5T_IEEE_F32LE, dst_id, 1, buf8, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        memcpy(&val64, buf8, sizeof(val64));
+        if (val64 != 34359738368ULL)
+            TEST_ERROR;
+        if (H5Tclose(dst_id) < 0)
+            TEST_ERROR;
+        dst_id = H5I_INVALID_HID;
+    }
+
+    /* 4. Complex Inf/NaN preserves finite companion part; imag overflow callback stays in bounds */
+    {
+        double  in[4] = {INFINITY, 2.5, 1.5, NAN};
+        uint8_t buf[32];
+        double  out[4];
+        double *heap_buf = NULL;
+        int     flag     = 1;
+
+        memcpy(buf, in, sizeof(in));
+        if (H5Tconvert(H5T_COMPLEX_IEEE_F64LE, H5T_COMPLEX_IEEE_F32BE, 2, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        if (H5Tconvert(H5T_COMPLEX_IEEE_F32BE, H5T_COMPLEX_IEEE_F64LE, 2, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        memcpy(out, buf, sizeof(out));
+        if (!isinf(out[0]) || fabs(out[1] - 2.5) > 1e-6 || fabs(out[2] - 1.5) > 1e-6 || !isnan(out[3]))
+            TEST_ERROR;
+
+        if ((dxpl_id = H5Pcreate(H5P_DATASET_XFER)) < 0)
+            TEST_ERROR;
+        if (H5Pset_type_conv_cb(dxpl_id, numeric_edge_conv_cb, &flag) < 0)
+            TEST_ERROR;
+        if (NULL == (heap_buf = (double *)malloc(2 * sizeof(double))))
+            TEST_ERROR;
+        heap_buf[0] = 1.0;
+        heap_buf[1] = 1e40;
+        if (H5Tconvert(H5T_COMPLEX_IEEE_F64LE, H5T_COMPLEX_IEEE_F32BE, 1, heap_buf, NULL, dxpl_id) < 0) {
+            free(heap_buf);
+            TEST_ERROR;
+        }
+        free(heap_buf);
+        if (H5Pclose(dxpl_id) < 0)
+            TEST_ERROR;
+        dxpl_id = H5I_INVALID_HID;
+    }
+
+#ifdef H5_HAVE__FLOAT16
+    /* 5. Unsigned integer -> _Float16 with exception callback */
+    {
+        unsigned int   vals[5]          = {0, 1, 42, 1000, 65504};
+        const uint16_t expected_bits[5] = {0x0000U, 0x3c00U, 0x5140U, 0x63d0U, 0x7bffU};
+        uint8_t        buf[sizeof(vals)];
+
+        if ((dxpl_id = H5Pcreate(H5P_DATASET_XFER)) < 0)
+            TEST_ERROR;
+        if (H5Pset_type_conv_cb(dxpl_id, numeric_edge_conv_cb, NULL) < 0)
+            TEST_ERROR;
+        memcpy(buf, vals, sizeof(vals));
+        if (H5Tconvert(H5T_NATIVE_UINT, H5T_NATIVE_FLOAT16, 5, buf, NULL, dxpl_id) < 0)
+            TEST_ERROR;
+        for (int i = 0; i < 5; i++) {
+            uint16_t got_bits = 0;
+            memcpy(&got_bits, buf + (size_t)i * sizeof(got_bits), sizeof(got_bits));
+            if (got_bits != expected_bits[i])
+                TEST_ERROR;
+        }
+        if (H5Pclose(dxpl_id) < 0)
+            TEST_ERROR;
+        dxpl_id = H5I_INVALID_HID;
+    }
+#endif
+
+    PASSED();
+    return nerrors;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(dst_id);
+        H5Pclose(dxpl_id);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -10897,6 +11095,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test numeric conversion edge cases (subnormal carry, expo_max, 36-bit, complex, f16) */
+    nerrors += (unsigned long)test_numeric_conv_edge_cases();
 
     /*----------------------------------------------------------------------
      * Software tests
