@@ -5292,6 +5292,269 @@ error:
 } /* end test_nbit_flt_size() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_chunk_row_selection_one
+ *
+ * Purpose:     Helper for test_chunk_row_selection().  Creates a chunked
+ *              dataset of the given shape, selects a union of row ranges
+ *              (along dimension 0) and, along dimension 1, columns
+ *              [COL_START, COL_START + COL_COUNT), and reads that selection
+ *              into three single-block memory selections of different
+ *              shapes.  Then writes through the same file selection and
+ *              checks that exactly the selected elements changed.
+ *
+ *              Depending on the chunk shape and the memory selection,
+ *              the library builds the per-chunk memory selections either
+ *              one chunk at a time or one element at a time; the results
+ *              must be the same either way.
+ *
+ * Return:      Success:    0
+ *              Failure:    -1
+ *-------------------------------------------------------------------------
+ */
+#define ROWSEL_NRANGES 7
+static herr_t
+test_chunk_row_selection_one(hid_t file, const char *name, int rank, const hsize_t *dims,
+                             const hsize_t *chunk, hsize_t col_start, hsize_t col_count)
+{
+    /* Row ranges [start, end): some cross chunk boundaries, some share a chunk */
+    const hsize_t ranges[ROWSEL_NRANGES][2] = {{3, 10},    {50, 52},   {60, 130}, {200, 201},
+                                               {255, 300}, {301, 302}, {590, 600}};
+    hid_t         dset = H5I_INVALID_HID, fspace = H5I_INVALID_HID, mspace = H5I_INVALID_HID;
+    hid_t         dcpl  = H5I_INVALID_HID;
+    hsize_t       nelem = 1, inner = 1, row_pts, nrows = 0, npoints, i, j, k;
+    hsize_t       start[H5S_MAX_RANK], count[H5S_MAX_RANK], mdims[H5S_MAX_RANK];
+    int          *full = NULL, *expect = NULL, *rbuf = NULL, *check = NULL;
+    hsize_t      *sel_index = NULL; /* flat dataset index of each selected element, in order */
+    int           m;
+
+    for (m = 0; m < rank; m++)
+        nelem *= dims[m];
+    for (m = 2; m < rank; m++)
+        inner *= dims[m];
+    row_pts = col_count * inner;
+    for (i = 0; i < ROWSEL_NRANGES; i++)
+        nrows += ranges[i][1] - ranges[i][0];
+    npoints = nrows * row_pts;
+
+    if (NULL == (full = (int *)malloc(nelem * sizeof(int))))
+        TEST_ERROR;
+    if (NULL == (check = (int *)malloc(nelem * sizeof(int))))
+        TEST_ERROR;
+    if (NULL == (expect = (int *)malloc(npoints * sizeof(int))))
+        TEST_ERROR;
+    if (NULL == (sel_index = (hsize_t *)malloc(npoints * sizeof(hsize_t))))
+        TEST_ERROR;
+    /* Room for the largest memory space used below */
+    if (NULL == (rbuf = (int *)malloc((npoints + 2 * row_pts + 8) * sizeof(int))))
+        TEST_ERROR;
+
+    /* Each element holds its own flat index */
+    for (i = 0; i < nelem; i++)
+        full[i] = (int)i;
+
+    /* Expected values, in the order the file selection visits them */
+    k = 0;
+    for (i = 0; i < ROWSEL_NRANGES; i++)
+        for (hsize_t r = ranges[i][0]; r < ranges[i][1]; r++)
+            for (hsize_t c = col_start; c < col_start + col_count; c++)
+                for (j = 0; j < inner; j++) {
+                    sel_index[k] = (r * dims[1] + c) * inner + j;
+                    expect[k]    = (int)sel_index[k];
+                    k++;
+                }
+
+    /* Create and fill the dataset */
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, rank, chunk) < 0)
+        TEST_ERROR;
+    if ((fspace = H5Screate_simple(rank, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(file, name, H5T_NATIVE_INT, fspace, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, full) < 0)
+        TEST_ERROR;
+
+    /* File selection: union of row ranges, columns [col_start, col_start + col_count) */
+    for (m = 0; m < rank; m++) {
+        start[m] = 0;
+        count[m] = dims[m];
+    }
+    start[1] = col_start;
+    count[1] = col_count;
+    for (i = 0; i < ROWSEL_NRANGES; i++) {
+        start[0] = ranges[i][0];
+        count[0] = ranges[i][1] - ranges[i][0];
+        if (H5Sselect_hyperslab(fspace, i == 0 ? H5S_SELECT_SET : H5S_SELECT_OR, start, NULL, count, NULL) <
+            0)
+            TEST_ERROR;
+    }
+    if ((hsize_t)H5Sget_select_npoints(fspace) != npoints)
+        TEST_ERROR;
+
+    /* Three single-block memory selections */
+    for (int variant = 0; variant < 3; variant++) {
+        hsize_t off = 0; /* element offset of the block within rbuf */
+
+        if (variant == 0) {
+            /* Same shape as the selection, two rows down in a larger buffer */
+            mdims[0] = nrows + 2;
+            mdims[1] = col_count;
+            for (m = 2; m < rank; m++)
+                mdims[m] = dims[m];
+            if ((mspace = H5Screate_simple(rank, mdims, NULL)) < 0)
+                TEST_ERROR;
+            for (m = 0; m < rank; m++) {
+                start[m] = 0;
+                count[m] = mdims[m];
+            }
+            start[0] = 2;
+            count[0] = nrows;
+            off      = 2 * row_pts;
+        }
+        else if (variant == 1) {
+            /* A flat block, 5 elements into a 1-D buffer */
+            mdims[0] = npoints + 8;
+            if ((mspace = H5Screate_simple(1, mdims, NULL)) < 0)
+                TEST_ERROR;
+            start[0] = 5;
+            count[0] = npoints;
+            off      = 5;
+        }
+        else {
+            /* One long row: no chunk holds a whole number of these rows, so the
+             * library must fall back to mapping one element at a time */
+            mdims[0] = 1;
+            mdims[1] = npoints;
+            if ((mspace = H5Screate_simple(2, mdims, NULL)) < 0)
+                TEST_ERROR;
+            start[0] = 0;
+            start[1] = 0;
+            count[0] = 1;
+            count[1] = npoints;
+        }
+        if (H5Sselect_hyperslab(mspace, H5S_SELECT_SET, start, NULL, count, NULL) < 0)
+            TEST_ERROR;
+
+        memset(rbuf, 0xff, (npoints + 2 * row_pts + 8) * sizeof(int));
+        if (H5Dread(dset, H5T_NATIVE_INT, mspace, fspace, H5P_DEFAULT, rbuf) < 0)
+            TEST_ERROR;
+        for (k = 0; k < npoints; k++)
+            if (rbuf[off + k] != expect[k]) {
+                H5_FAILED();
+                printf("    %s, memory selection %d: element %" PRIuHSIZE " is %d, expected %d\n", name,
+                       variant, k, rbuf[off + k], expect[k]);
+                goto error;
+            }
+
+        /* Write through the same selections, then check the whole dataset */
+        for (k = 0; k < npoints; k++)
+            rbuf[off + k] = -1 - (int)k - 1000000 * variant;
+        if (H5Dwrite(dset, H5T_NATIVE_INT, mspace, fspace, H5P_DEFAULT, rbuf) < 0)
+            TEST_ERROR;
+        if (H5Dread(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, check) < 0)
+            TEST_ERROR;
+        for (k = 0; k < npoints; k++)
+            full[sel_index[k]] = -1 - (int)k - 1000000 * variant;
+        for (i = 0; i < nelem; i++)
+            if (check[i] != full[i]) {
+                H5_FAILED();
+                printf("    %s, memory selection %d: after writing, element %" PRIuHSIZE
+                       " is %d, expected %d\n",
+                       name, variant, i, check[i], full[i]);
+                goto error;
+            }
+
+        /* Restore the original values for the next variant */
+        for (k = 0; k < npoints; k++)
+            full[sel_index[k]] = expect[k];
+        if (H5Dwrite(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, full) < 0)
+            TEST_ERROR;
+
+        if (H5Sclose(mspace) < 0)
+            TEST_ERROR;
+        mspace = H5I_INVALID_HID;
+    }
+
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if (H5Sclose(fspace) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+
+    free(full);
+    free(check);
+    free(expect);
+    free(sel_index);
+    free(rbuf);
+
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(mspace);
+        H5Sclose(fspace);
+        H5Dclose(dset);
+        H5Pclose(dcpl);
+    }
+    H5E_END_TRY
+
+    free(full);
+    free(check);
+    free(expect);
+    free(sel_index);
+    free(rbuf);
+
+    return FAIL;
+} /* end test_chunk_row_selection_one() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_chunk_row_selection
+ *
+ * Purpose:     Tests reading and writing a union of row ranges of chunked
+ *              datasets of rank 2 and 3 into single-block memory
+ *              selections, for chunks that span whole rows (one chunk
+ *              across every dimension but the first) and chunks that
+ *              split rows, whole and partial rows, and a dataset stored
+ *              in a single chunk.
+ *
+ * Return:      Success:    0
+ *              Failure:    -1
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_chunk_row_selection(hid_t file)
+{
+    const hsize_t dims2[2]        = {600, 3};
+    const hsize_t chunk_rows2[2]  = {64, 3};  /* chunks hold whole rows */
+    const hsize_t chunk_split2[2] = {64, 2};  /* chunks split rows */
+    const hsize_t chunk_one2[2]   = {600, 3}; /* the whole dataset is one chunk */
+    const hsize_t dims3[3]        = {600, 4, 5};
+    const hsize_t chunk_rows3[3]  = {32, 4, 5};
+
+    TESTING("row selections of chunked datasets");
+
+    if (test_chunk_row_selection_one(file, "rowsel_2d_whole_rows", 2, dims2, chunk_rows2, 0, 3) < 0)
+        goto error;
+    if (test_chunk_row_selection_one(file, "rowsel_2d_part_rows", 2, dims2, chunk_rows2, 1, 2) < 0)
+        goto error;
+    if (test_chunk_row_selection_one(file, "rowsel_2d_split_chunks", 2, dims2, chunk_split2, 0, 3) < 0)
+        goto error;
+    if (test_chunk_row_selection_one(file, "rowsel_2d_one_chunk", 2, dims2, chunk_one2, 0, 3) < 0)
+        goto error;
+    if (test_chunk_row_selection_one(file, "rowsel_3d_part_rows", 3, dims3, chunk_rows3, 1, 2) < 0)
+        goto error;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    return FAIL;
+} /* end test_chunk_row_selection() */
+
+/*-------------------------------------------------------------------------
  * Function:    test_scaleoffset_int
  *
  * Purpose:     Tests the integer datatype for scaleoffset filter
@@ -22802,6 +23065,7 @@ main(void)
 
                     nerrors += (test_zero_dims(file) < 0 ? 1 : 0);
                     nerrors += (test_missing_chunk(file) < 0 ? 1 : 0);
+                    nerrors += (test_chunk_row_selection(file) < 0 ? 1 : 0);
                     nerrors += (test_random_chunks(fapl) < 0 ? 1 : 0);
 
 #ifndef H5_NO_DEPRECATED_SYMBOLS
