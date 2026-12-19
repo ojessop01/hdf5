@@ -601,12 +601,14 @@ H5E__close_msg_cb(void *obj_ptr, hid_t obj_id, void *udata)
     /* Check arguments */
     assert(err_msg);
 
-    /* Close the message if it is in the class being closed */
-    if (err_msg->cls == cls) {
-        if (H5E__close_msg(err_msg, NULL) < 0)
-            HGOTO_ERROR(H5E_ERROR, H5E_CANTCLOSEOBJ, H5_ITER_ERROR, "unable to close error message");
-        if (NULL == H5I_remove(obj_id))
-            HGOTO_ERROR(H5E_ERROR, H5E_CANTREMOVE, H5_ITER_ERROR, "unable to remove error message");
+    /* Close the message if it is an app message in the class being closed, respecting
+     * active internal references (e.g., error stack entries still holding this message ID) */
+    if (err_msg->cls == cls && err_msg->app_msg) {
+        err_msg->cls = NULL;
+        if (H5I_get_ref(obj_id, true) > 0) {
+            if (H5I_dec_app_ref(obj_id) < 0)
+                HGOTO_ERROR(H5E_ERROR, H5E_CANTCLOSEOBJ, H5_ITER_ERROR, "unable to close error message");
+        }
     } /* end if */
 
 done:
