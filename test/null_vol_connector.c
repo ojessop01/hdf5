@@ -21,6 +21,65 @@
 /* This connector's header */
 #include "null_vol_connector.h"
 
+#include <stdlib.h>
+#include <string.h>
+
+static void *
+null_vol_file_open(const char *name, unsigned flags, hid_t fapl_id, hid_t dxpl_id, void **req)
+{
+    int *p;
+
+    (void)flags;
+    (void)fapl_id;
+    (void)dxpl_id;
+    (void)req;
+
+    if (!name || !strstr(name, "null_vol_fallback_test"))
+        return NULL;
+
+    p = (int *)calloc(4, sizeof(int));
+    if (p)
+        p[0] = 0x12345678;
+    return p;
+}
+
+static herr_t
+null_vol_file_specific(void *file, H5VL_file_specific_args_t *args, hid_t dxpl_id, void **req)
+{
+    (void)file;
+    (void)dxpl_id;
+    (void)req;
+
+    if (args && args->op_type == H5VL_FILE_IS_ACCESSIBLE) {
+        const char *fname = args->args.is_accessible.filename;
+        *args->args.is_accessible.accessible =
+            (fname != NULL && strstr(fname, "null_vol_fallback_test") != NULL);
+        return 0;
+    }
+    return -1;
+}
+
+static herr_t
+null_vol_file_close(void *file, hid_t dxpl_id, void **req)
+{
+    (void)dxpl_id;
+    (void)req;
+
+    free(file);
+    return 0;
+}
+
+static herr_t
+null_vol_opt_query(void *obj, H5VL_subclass_t cls, int opt_type, uint64_t *flags)
+{
+    (void)obj;
+    (void)cls;
+    (void)opt_type;
+    if (flags)
+        *flags = 0;
+    return 0;
+}
+
 /* The VOL class struct */
 static const H5VL_class_t null_vol_g = {
     H5VL_VERSION,             /* VOL class struct version */
@@ -80,12 +139,12 @@ static const H5VL_class_t null_vol_g = {
     },
     {
         /* file_cls */
-        NULL, /* create           */
-        NULL, /* open             */
-        NULL, /* get              */
-        NULL, /* specific         */
-        NULL, /* optional         */
-        NULL  /* close            */
+        NULL,                   /* create           */
+        null_vol_file_open,     /* open             */
+        NULL,                   /* get              */
+        null_vol_file_specific, /* specific         */
+        NULL,                   /* optional         */
+        null_vol_file_close     /* close            */
     },
     {
         /* group_cls */
@@ -115,9 +174,9 @@ static const H5VL_class_t null_vol_g = {
     },
     {
         /* introspect_cls */
-        NULL, /* get_conn_cls     */
-        NULL, /* get_cap_flags    */
-        NULL, /* opt_query        */
+        NULL,              /* get_conn_cls     */
+        NULL,              /* get_cap_flags    */
+        null_vol_opt_query /* opt_query        */
     },
     {
         /* request_cls */

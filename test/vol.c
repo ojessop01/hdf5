@@ -2566,6 +2566,167 @@ error:
     return FAIL;
 } /* end test_query_optional() */
 
+static herr_t
+reg_failing_info_cmp_cb(int H5_ATTR_UNUSED *cmp, const void H5_ATTR_UNUSED *i1,
+                        const void H5_ATTR_UNUSED *i2)
+{
+    return FAIL;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_vol_audit_regressions
+ *
+ * Purpose:     Regression tests for:
+ *              - VL-7a: H5VLquery_optional(H5VL_NATIVE_DATASET_CHUNK_ITER)
+ *              - VL-7b: H5VLcmp_connector_info error propagation
+ *              - VL-4:  H5VL_pass_through_str_to_info 1-byte heap OOB
+ *              - VL-6:  H5VL__native_dataset_read/write H5S_PLIST NULL &
+ *                       uninitialized dinfo error cleanup
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_vol_audit_regressions(void)
+{
+    hid_t    fapl = H5I_INVALID_HID, fid = H5I_INVALID_HID;
+    hid_t    sid = H5I_INVALID_HID, did = H5I_INVALID_HID;
+    hid_t    cid = H5I_INVALID_HID, pt_id = H5I_INVALID_HID;
+    hsize_t  dims[1] = {4};
+    int      buf[4]  = {0, 0, 0, 0};
+    uint64_t flags   = 0;
+    void    *pt_info = NULL;
+    herr_t   st;
+    int      nfail = 0;
+
+    TESTING("VOL optional query, info cmp error, passthru str_to_info, and native I/O error paths");
+
+    /* 1. VL-7a: H5VLquery_optional for H5VL_NATIVE_DATASET_CHUNK_ITER */
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_core(fapl, 4096, false) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate("vol_reg_misc.h5", H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    H5E_BEGIN_TRY
+    {
+        st = H5VLquery_optional(did, H5VL_SUBCLS_DATASET, H5VL_NATIVE_DATASET_CHUNK_ITER, &flags);
+    }
+    H5E_END_TRY
+    if (st < 0 || flags == 0) {
+        H5_FAILED();
+        puts("    H5VLquery_optional(H5VL_NATIVE_DATASET_CHUNK_ITER) failed or returned 0 flags");
+        nfail++;
+    }
+
+    /* 2. VL-7b: H5VLcmp_connector_info must propagate connector cmp callback errors */
+    {
+        H5VL_class_t cls;
+        int          a = 1, b = 2, cmp = 0;
+
+        memset(&cls, 0, sizeof(cls));
+        cls.version       = H5VL_VERSION;
+        cls.value         = (H5VL_class_value_t)507;
+        cls.name          = "reg_cmp_err_vol";
+        cls.conn_version  = 1;
+        cls.info_cls.size = sizeof(int);
+        cls.info_cls.cmp  = reg_failing_info_cmp_cb;
+        if ((cid = H5VLregister_connector(&cls, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        H5E_BEGIN_TRY
+        {
+            st = H5VLcmp_connector_info(&cmp, cid, &a, &b);
+        }
+        H5E_END_TRY
+        if (st >= 0) {
+            H5_FAILED();
+            puts("    H5VLcmp_connector_info swallowed error returned by info_cls.cmp");
+            nfail++;
+        }
+        if (H5VLunregister_connector(cid) < 0)
+            TEST_ERROR;
+        cid = H5I_INVALID_HID;
+    }
+
+    /* 3. VL-4: H5VL_pass_through_str_to_info must not write 1 byte past malloc */
+    if ((pt_id = H5VLregister_connector_by_name(H5VL_PASSTHRU_NAME, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5VLconnector_str_to_info("under_vol=0;under_info={foo}", pt_id, &pt_info) < 0)
+        TEST_ERROR;
+    if (pt_info && H5VLfree_connector_info(pt_id, pt_info) < 0)
+        TEST_ERROR;
+    pt_info = NULL;
+    H5E_BEGIN_TRY
+    {
+        st = H5VLconnector_str_to_info("under_vol=0;under_info=malformed", pt_id, &pt_info);
+    }
+    H5E_END_TRY
+    if (st >= 0) {
+        H5_FAILED();
+        puts("    H5VLconnector_str_to_info accepted malformed braces");
+        nfail++;
+    }
+    if (H5VLunregister_connector(pt_id) < 0)
+        TEST_ERROR;
+    pt_id = H5I_INVALID_HID;
+
+    /* 4. VL-6: H5S_PLIST without DXPL selection & H5Dread_multi setup error cleanup */
+    H5E_BEGIN_TRY
+    {
+        st = H5Dread(did, H5T_NATIVE_INT, H5S_ALL, H5S_PLIST, H5P_DEFAULT, buf);
+    }
+    H5E_END_TRY
+    if (st >= 0) {
+        H5_FAILED();
+        puts("    H5Dread with H5S_PLIST and unset DXPL selection unexpectedly succeeded");
+        nfail++;
+    }
+    {
+        hid_t dsets[2]   = {did, did};
+        hid_t mtypes[2]  = {H5T_NATIVE_INT, H5T_NATIVE_INT};
+        hid_t mspaces[2] = {H5S_BLOCK, H5S_BLOCK};
+        hid_t fspaces[2] = {H5S_BLOCK, H5S_ALL};
+        void *bufs[2]    = {buf, buf};
+
+        H5E_BEGIN_TRY
+        {
+            st = H5Dread_multi(2, dsets, mtypes, mspaces, fspaces, H5P_DEFAULT, bufs);
+        }
+        H5E_END_TRY
+        if (st >= 0) {
+            H5_FAILED();
+            puts("    H5Dread_multi with invalid H5S_BLOCK file_space unexpectedly succeeded");
+            nfail++;
+        }
+    }
+
+    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    if (nfail > 0)
+        return FAIL;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        if (pt_info && pt_id >= 0)
+            H5VLfree_connector_info(pt_id, pt_info);
+        if (pt_id >= 0)
+            H5VLunregister_connector(pt_id);
+        if (cid >= 0)
+            H5VLunregister_connector(cid);
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return FAIL;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -2588,6 +2749,7 @@ main(void)
 
     puts("Testing basic Virtual Object Layer (VOL) functionality.");
 
+    nerrors += test_vol_audit_regressions() < 0 ? 1 : 0;
     nerrors += test_vol_registration() < 0 ? 1 : 0;
     nerrors += test_register_opt_operation() < 0 ? 1 : 0;
     nerrors += test_native_vol_init() < 0 ? 1 : 0;
