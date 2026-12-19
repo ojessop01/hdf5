@@ -715,7 +715,6 @@ H5FD__family_open(const char *name, unsigned flags, hid_t fapl_id, haddr_t maxad
         if (default_config && H5I_dec_ref(fa->memb_fapl_id) < 0)
             HGOTO_ERROR(H5E_VFL, H5E_CANTDEC, NULL, "can't decrement ref. count on member FAPL");
     } /* end else */
-    file->name  = H5MM_strdup(name);
     file->flags = flags;
 
     /* Allocate space for the string buffers */
@@ -742,6 +741,8 @@ H5FD__family_open(const char *name, unsigned flags, hid_t fapl_id, haddr_t maxad
                         "differing member numbers do not produce unique member file names - try inserting "
                         "\"%%06d\" into the file name string");
     }
+
+    file->name = H5MM_strdup(name);
 
     /* Open all the family members */
     while (1) {
