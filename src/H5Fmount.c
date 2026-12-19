@@ -85,6 +85,21 @@ done:
  *
  *-------------------------------------------------------------------------
  */
+static bool
+H5F__mount_has_descendant(const H5F_shared_t *root, const H5F_shared_t *target)
+{
+    unsigned u;
+
+    if (root == target)
+        return true;
+
+    for (u = 0; u < root->mtab.nmounts; u++)
+        if (H5F__mount_has_descendant(root->mtab.child[u].file->shared, target))
+            return true;
+
+    return false;
+}
+
 herr_t
 H5F_mount(const H5G_loc_t *loc, const char *name, H5F_t *child, hid_t H5_ATTR_UNUSED plist_id)
 {
@@ -149,6 +164,8 @@ H5F_mount(const H5G_loc_t *loc, const char *name, H5F_t *child, hid_t H5_ATTR_UN
     for (ancestor = parent; ancestor; ancestor = ancestor->parent)
         if (ancestor->shared == child->shared)
             HGOTO_ERROR(H5E_FILE, H5E_MOUNT, FAIL, "mount would introduce a cycle");
+    if (H5F__mount_has_descendant(child->shared, parent->shared))
+        HGOTO_ERROR(H5E_FILE, H5E_MOUNT, FAIL, "mount would introduce a cycle");
 
     /* Make certain that the parent & child files have the same "file close degree" */
     if (parent->shared->fc_degree != child->shared->fc_degree)

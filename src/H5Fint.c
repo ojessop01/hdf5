@@ -4056,8 +4056,8 @@ done:
             HDONE_ERROR(H5E_FILE, H5E_CANTFLUSH, FAIL, "unable to flush superblock");
     } /* end if */
 
-    /* Unlock the file */
-    if (H5F_USE_FILE_LOCKING(f))
+    /* Unlock the file only if SWMR write mode succeeded */
+    if (ret_value >= 0 && H5F_USE_FILE_LOCKING(f))
         if (H5FD_unlock(f->shared->lf) < 0)
             HDONE_ERROR(H5E_FILE, H5E_CANTUNLOCKFILE, FAIL, "unable to unlock the file");
 
@@ -4103,6 +4103,10 @@ H5F__format_convert(H5F_t *f)
     assert(f);
     assert(f->shared);
 
+    /* Should have write permission */
+    if (0 == (H5F_INTENT(f) & H5F_ACC_RDWR))
+        HGOTO_ERROR(H5E_FILE, H5E_BADVALUE, FAIL, "no write intent on file");
+
     /* Check if the superblock should be downgraded */
     if (f->shared->sblock->super_vers > HDF5_SUPERBLOCK_VERSION_V18_LATEST) {
         f->shared->sblock->super_vers = HDF5_SUPERBLOCK_VERSION_V18_LATEST;
@@ -4124,6 +4128,17 @@ H5F__format_convert(H5F_t *f)
         /* Close freespace manager */
         if (H5MF_try_close(f) < 0)
             HGOTO_ERROR(H5E_FILE, H5E_CANTRELEASE, FAIL, "unable to free free-space address");
+
+        /* Tear down page buffering and VFD paged aggregation before leaving paged strategy */
+        if (H5F_PAGED_AGGR(f) || f->shared->page_buf != NULL) {
+            if (H5F__flush(f) < 0)
+                HGOTO_ERROR(H5E_FILE, H5E_CANTFLUSH, FAIL,
+                            "unable to flush file before disabling page buffer");
+            if (H5PB_dest(f->shared) < 0)
+                HGOTO_ERROR(H5E_FILE, H5E_CANTRELEASE, FAIL, "unable to destroy page buffer");
+            if (H5FD_set_paged_aggr(f->shared->lf, false) < 0)
+                HGOTO_ERROR(H5E_FILE, H5E_CANTSET, FAIL, "unable to disable paged aggregation in VFD");
+        } /* end if */
 
         /* Set non-persistent freespace manager */
         f->shared->fs_strategy  = H5F_FILE_SPACE_STRATEGY_DEF;

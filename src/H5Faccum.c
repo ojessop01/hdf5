@@ -225,7 +225,7 @@ H5F__accum_read(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t si
 
                     /* Check for read ending within dirty region */
                     if (H5_addr_lt(addr + size, dirty_loc + accum->dirty_len))
-                        overlap_size = (size_t)((addr + size) - buf_off);
+                        overlap_size = (size_t)((addr + size) - dirty_loc);
                     else /* Access covers whole dirty region */
                         overlap_size = accum->dirty_len;
                 }      /* end if */
@@ -524,32 +524,54 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                         /* Calculate the proper offset of the existing metadata */
                         H5_CHECKED_ASSIGN(old_offset, size_t, (addr + size) - accum->loc, hsize_t);
 
-                        /* Move the existing metadata to the proper location */
-                        memmove(accum->buf + size, accum->buf + old_offset, (accum->size - old_offset));
+                        /* If H5F__accum_adjust trimmed the tail past old_offset, the new write
+                         * replaces the entire remaining accumulator contents. */
+                        if (old_offset >= accum->size) {
+                            if (size > accum->alloc_size) {
+                                size_t new_alloc = (size_t)1 << (1 + H5VM_log2_gen((uint64_t)(size - 1)));
+                                unsigned char *new_buf;
 
-                        /* Copy the new metadata at the front */
-                        H5MM_memcpy(accum->buf, buf, size);
-
-                        /* Set the new size & location of the metadata accumulator */
-                        accum->loc = addr;
-                        accum->size += add_size;
-
-                        /* Adjust the dirty region and mark accumulator dirty */
-                        if (accum->dirty) {
-                            size_t curr_dirty_end = add_size + accum->dirty_off + accum->dirty_len;
-
-                            accum->dirty_off = 0;
-                            if (size <= curr_dirty_end)
-                                accum->dirty_len = curr_dirty_end;
-                            else
-                                accum->dirty_len = size;
-                        } /* end if */
-                        else {
+                                if (NULL == (new_buf = H5FL_BLK_REALLOC(meta_accum, accum->buf, new_alloc)))
+                                    HGOTO_ERROR(H5E_FILE, H5E_CANTALLOC, FAIL,
+                                                "unable to allocate metadata accumulator buffer");
+                                accum->buf        = new_buf;
+                                accum->alloc_size = new_alloc;
+                            }
+                            H5MM_memcpy(accum->buf, buf, size);
+                            accum->loc       = addr;
+                            accum->size      = size;
+                            accum->dirty     = true;
                             accum->dirty_off = 0;
                             accum->dirty_len = size;
-                            accum->dirty     = true;
-                        } /* end else */
-                    }     /* end if */
+                        }
+                        else {
+                            /* Move the existing metadata to the proper location */
+                            memmove(accum->buf + size, accum->buf + old_offset, (accum->size - old_offset));
+
+                            /* Copy the new metadata at the front */
+                            H5MM_memcpy(accum->buf, buf, size);
+
+                            /* Set the new size & location of the metadata accumulator */
+                            accum->loc = addr;
+                            accum->size += add_size;
+
+                            /* Adjust the dirty region and mark accumulator dirty */
+                            if (accum->dirty) {
+                                size_t curr_dirty_end = add_size + accum->dirty_off + accum->dirty_len;
+
+                                accum->dirty_off = 0;
+                                if (size <= curr_dirty_end)
+                                    accum->dirty_len = curr_dirty_end;
+                                else
+                                    accum->dirty_len = size;
+                            } /* end if */
+                            else {
+                                accum->dirty_off = 0;
+                                accum->dirty_len = size;
+                                accum->dirty     = true;
+                            } /* end else */
+                        }
+                    } /* end if */
                     /* Check if the new metadata overlaps the end of the current accumulator */
                     else if (addr >= accum->loc && (addr + size) > (accum->loc + accum->size)) {
                         size_t dirty_off; /* Offset of dirty region */
@@ -563,32 +585,55 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                         if (H5F__accum_adjust(accum, file, H5F_ACCUM_APPEND, add_size) < 0)
                             HGOTO_ERROR(H5E_IO, H5E_CANTRESIZE, FAIL, "can't adjust metadata accumulator");
 
-                        /* Compute offset of dirty region (after adjusting accumulator) */
-                        dirty_off = (size_t)(addr - accum->loc);
+                        /* If H5F__accum_adjust slid accum->loc past addr, the new write
+                         * completely covers the remaining accumulator; reset accumulator to [addr,
+                         * addr+size). */
+                        if (addr < accum->loc) {
+                            if (size > accum->alloc_size) {
+                                size_t new_alloc = (size_t)1 << (1 + H5VM_log2_gen((uint64_t)(size - 1)));
+                                unsigned char *new_buf;
 
-                        /* Copy the new metadata to the end */
-                        H5MM_memcpy(accum->buf + dirty_off, buf, size);
+                                if (NULL == (new_buf = H5FL_BLK_REALLOC(meta_accum, accum->buf, new_alloc)))
+                                    HGOTO_ERROR(H5E_FILE, H5E_CANTALLOC, FAIL,
+                                                "unable to allocate metadata accumulator buffer");
+                                accum->buf        = new_buf;
+                                accum->alloc_size = new_alloc;
+                            }
+                            H5MM_memcpy(accum->buf, buf, size);
+                            accum->loc       = addr;
+                            accum->size      = size;
+                            accum->dirty     = true;
+                            accum->dirty_off = 0;
+                            accum->dirty_len = size;
+                        }
+                        else {
+                            /* Compute offset of dirty region (after adjusting accumulator) */
+                            dirty_off = (size_t)(addr - accum->loc);
 
-                        /* Set the new size of the metadata accumulator */
-                        accum->size += add_size;
+                            /* Copy the new metadata to the end */
+                            H5MM_memcpy(accum->buf + dirty_off, buf, size);
 
-                        /* Adjust the dirty region and mark accumulator dirty */
-                        if (accum->dirty) {
-                            /* Check for new metadata starting before current dirty region */
-                            if (dirty_off <= accum->dirty_off) {
+                            /* Set the new size of the metadata accumulator */
+                            accum->size += add_size;
+
+                            /* Adjust the dirty region and mark accumulator dirty */
+                            if (accum->dirty) {
+                                /* Check for new metadata starting before current dirty region */
+                                if (dirty_off <= accum->dirty_off) {
+                                    accum->dirty_off = dirty_off;
+                                    accum->dirty_len = size;
+                                } /* end if */
+                                else {
+                                    accum->dirty_len = (dirty_off + size) - accum->dirty_off;
+                                } /* end else */
+                            }     /* end if */
+                            else {
                                 accum->dirty_off = dirty_off;
                                 accum->dirty_len = size;
-                            } /* end if */
-                            else {
-                                accum->dirty_len = (dirty_off + size) - accum->dirty_off;
+                                accum->dirty     = true;
                             } /* end else */
-                        }     /* end if */
-                        else {
-                            accum->dirty_off = dirty_off;
-                            accum->dirty_len = size;
-                            accum->dirty     = true;
-                        } /* end else */
-                    }     /* end if */
+                        }
+                    } /* end if */
                     /* New metadata overlaps both ends of the current accumulator */
                     else {
                         /* Check if we need more buffer space */
@@ -761,7 +806,7 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                             else {
                                 /* Check for dirty region falling after write */
                                 if (H5_addr_le(addr + size, dirty_start))
-                                    accum->dirty_off = overlap_size;
+                                    accum->dirty_off -= overlap_size;
                                 else { /* Dirty region overlaps w/written region */
                                     accum->dirty_off = 0;
                                     accum->dirty_len -= (size_t)((addr + size) - dirty_start);

@@ -4466,6 +4466,69 @@ error:
     return 1;
 } /* end test_multisharedclose() */
 
+static int
+test_mount_reopen_cycle(hid_t fapl)
+{
+    const char *f1p = "mount_reg_cyc1.h5";
+    const char *f2p = "mount_reg_cyc2.h5";
+    hid_t       f1a = H5I_INVALID_HID, f2a = H5I_INVALID_HID;
+    hid_t       f1b = H5I_INVALID_HID, f2b = H5I_INVALID_HID;
+    hid_t       g1 = H5I_INVALID_HID, g2 = H5I_INVALID_HID;
+    herr_t      m2;
+
+    TESTING("mount cycle detection across H5Freopen handles");
+
+    HDremove(f1p);
+    HDremove(f2p);
+    if ((f1a = H5Fcreate(f1p, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (f2a = H5Fcreate(f2p, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((g1 = H5Gcreate2(f1a, "/m", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 || H5Gclose(g1) < 0 ||
+        (g2 = H5Gcreate2(f2a, "/m", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 || H5Gclose(g2) < 0)
+        TEST_ERROR;
+    g1 = g2 = H5I_INVALID_HID;
+
+    if ((f1b = H5Freopen(f1a)) < 0 || (f2b = H5Freopen(f2a)) < 0)
+        TEST_ERROR;
+    if (H5Fmount(f2a, "/m", f1a, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    H5E_BEGIN_TRY
+    {
+        m2 = H5Fmount(f1b, "/m", f2b, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    if (m2 >= 0) {
+        H5Funmount(f1b, "/m");
+        FAIL_PUTS_ERROR("cyclic H5Fmount via H5Freopen handles unexpectedly succeeded");
+    }
+
+    if (H5Funmount(f2a, "/m") < 0 || H5Fclose(f2b) < 0 || H5Fclose(f1b) < 0 || H5Fclose(f2a) < 0 ||
+        H5Fclose(f1a) < 0)
+        TEST_ERROR;
+    HDremove(f1p);
+    HDremove(f2p);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Gclose(g1);
+        H5Gclose(g2);
+        H5Funmount(f2a, "/m");
+        H5Fclose(f2b);
+        H5Fclose(f1b);
+        H5Fclose(f2a);
+        H5Fclose(f1a);
+    }
+    H5E_END_TRY
+    HDremove(f1p);
+    HDremove(f2p);
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:	main
  *
@@ -4488,6 +4551,7 @@ main(void)
     if (setup(fapl) < 0)
         goto error;
 
+    nerrors += test_mount_reopen_cycle(fapl);
     nerrors += test_basic(fapl);
     nerrors += test_illegal(fapl);
     nerrors += test_samefile(fapl);

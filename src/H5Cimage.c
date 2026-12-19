@@ -1483,7 +1483,7 @@ H5C__decode_cache_image_entry(const H5F_t *f, const H5C_t *cache_ptr, const uint
     if (fd_parent_count > 0) {
         int i; /* Local index variable */
 
-        if (NULL == (fd_parent_addrs = (haddr_t *)H5MM_malloc((size_t)(fd_parent_count)*H5F_SIZEOF_ADDR(f))))
+        if (NULL == (fd_parent_addrs = (haddr_t *)H5MM_malloc((size_t)(fd_parent_count) * sizeof(haddr_t))))
             HGOTO_ERROR(H5E_CACHE, H5E_CANTALLOC, FAIL,
                         "memory allocation failed for fd parent addrs buffer");
 
@@ -2817,18 +2817,18 @@ H5C__reconstruct_cache_entry(const H5F_t *f, H5C_t *cache_ptr, hsize_t *buf_size
         HGOTO_ERROR(H5E_CACHE, H5E_OVERFLOW, NULL, "ran off end of input buffer while decoding");
     H5F_addr_decode(f, &p, &pf_entry_ptr->addr);
 
-    /* Validate address range */
-    eoa = H5F_get_eoa(f, H5FD_MEM_DEFAULT);
-    if (!H5_addr_defined(pf_entry_ptr->addr) || H5_addr_overflow(pf_entry_ptr->addr, pf_entry_ptr->size) ||
-        H5_addr_ge(pf_entry_ptr->addr + pf_entry_ptr->size, eoa))
-        HGOTO_ERROR(H5E_CACHE, H5E_BADVALUE, NULL, "invalid entry address range");
-
     /* Decode entry length */
     if (H5_IS_BUFFER_OVERFLOW(p, H5F_SIZEOF_SIZE(f), p_end))
         HGOTO_ERROR(H5E_CACHE, H5E_OVERFLOW, NULL, "ran off end of input buffer while decoding");
     H5F_DECODE_LENGTH(f, p, pf_entry_ptr->size);
     if (pf_entry_ptr->size == 0)
         HGOTO_ERROR(H5E_CACHE, H5E_BADVALUE, NULL, "invalid entry size");
+
+    /* Validate address range (after both addr and size are decoded) */
+    eoa = H5F_get_eoa(f, H5FD_MEM_DEFAULT);
+    if (!H5_addr_defined(pf_entry_ptr->addr) || H5_addr_overflow(pf_entry_ptr->addr, pf_entry_ptr->size) ||
+        H5_addr_gt(pf_entry_ptr->addr + pf_entry_ptr->size, eoa))
+        HGOTO_ERROR(H5E_CACHE, H5E_BADVALUE, NULL, "invalid entry address range");
 
     /* Verify expected length of entry image */
     if ((size_t)(p - *buf) != H5C__cache_image_block_entry_header_size(f))
@@ -2840,8 +2840,8 @@ H5C__reconstruct_cache_entry(const H5F_t *f, H5C_t *cache_ptr, hsize_t *buf_size
     if (pf_entry_ptr->fd_parent_count > 0) {
         unsigned u; /* Local index variable */
 
-        if (NULL == (pf_entry_ptr->fd_parent_addrs = (haddr_t *)H5MM_malloc(
-                         (size_t)(pf_entry_ptr->fd_parent_count) * H5F_SIZEOF_ADDR(f))))
+        if (NULL == (pf_entry_ptr->fd_parent_addrs =
+                         (haddr_t *)H5MM_malloc((size_t)(pf_entry_ptr->fd_parent_count) * sizeof(haddr_t))))
             HGOTO_ERROR(H5E_CACHE, H5E_CANTALLOC, NULL,
                         "memory allocation failed for fd parent addrs buffer");
 

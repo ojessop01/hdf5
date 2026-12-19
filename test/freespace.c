@@ -2879,6 +2879,74 @@ error:
     return 1;
 } /* test_fs_sect_iterate() */
 
+static unsigned
+test_fs_align_userblock(void)
+{
+    const char *fname = "fs_reg_align_ub.h5";
+    hid_t       fcpl = H5I_INVALID_HID, fapl = H5I_INVALID_HID, dcpl = H5I_INVALID_HID;
+    hid_t       fid = H5I_INVALID_HID, s16k = H5I_INVALID_HID, s4k = H5I_INVALID_HID;
+    hid_t       da = H5I_INVALID_HID, db = H5I_INVALID_HID, dc = H5I_INVALID_HID;
+    hsize_t     d16k[1] = {16384}, d4k[1] = {4096};
+    haddr_t     off_c;
+
+    TESTING("free-space alignment accounts for userblock base_addr");
+
+    HDremove(fname);
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 || H5Pset_userblock(fcpl, 512) < 0 ||
+        H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_FSM_AGGR, false, 1) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, fcpl, H5P_DEFAULT)) < 0 || H5Fclose(fid) < 0 ||
+        H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+    fid = fcpl = H5I_INVALID_HID;
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_alignment(fapl, 1, 4096) < 0 ||
+        (fid = H5Fopen(fname, H5F_ACC_RDWR, fapl)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_alloc_time(dcpl, H5D_ALLOC_TIME_EARLY) < 0 ||
+        (s16k = H5Screate_simple(1, d16k, NULL)) < 0 || (s4k = H5Screate_simple(1, d4k, NULL)) < 0)
+        TEST_ERROR;
+
+    if ((da = H5Dcreate2(fid, "a", H5T_NATIVE_UCHAR, s16k, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0 ||
+        (db = H5Dcreate2(fid, "b", H5T_NATIVE_UCHAR, s4k, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0 ||
+        H5Dclose(da) < 0 || H5Dclose(db) < 0)
+        TEST_ERROR;
+    da = db = H5I_INVALID_HID;
+
+    if (H5Ldelete(fid, "a", H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if ((dc = H5Dcreate2(fid, "c", H5T_NATIVE_UCHAR, s4k, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    off_c = H5Dget_offset(dc);
+    if (off_c == HADDR_UNDEF || (off_c % 4096) != 0)
+        FAIL_PUTS_ERROR("FSM-allocated dataset offset was not aligned with userblock base_addr");
+
+    if (H5Dclose(dc) < 0 || H5Sclose(s4k) < 0 || H5Sclose(s16k) < 0 || H5Pclose(dcpl) < 0 ||
+        H5Fclose(fid) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    HDremove(fname);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dc);
+        H5Dclose(db);
+        H5Dclose(da);
+        H5Sclose(s4k);
+        H5Sclose(s16k);
+        H5Pclose(dcpl);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return 1;
+}
+
 int
 main(void)
 {
@@ -2888,6 +2956,7 @@ main(void)
     bool        api_ctx_pushed = false;           /* Whether API context pushed */
 
     h5_test_init();
+    nerrors += test_fs_align_userblock();
 
     if ((fapl = h5_fileaccess()) < 0) {
         nerrors++;
