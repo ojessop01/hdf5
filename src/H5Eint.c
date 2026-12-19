@@ -910,16 +910,16 @@ H5E__append_stack(H5E_stack_t *dst_stack, const H5E_stack_t *src_stack)
 
     /* Copy the errors from the source stack to the destination stack */
     for (u = 0; u < src_stack->nused; u++) {
+        /* Check for destination stack full BEFORE writing */
+        if (dst_stack->nused >= H5E_MAX_ENTRIES)
+            break;
+
         /* Copy error stack entry */
         if (H5E__copy_stack_entry(&dst_stack->entries[dst_stack->nused], &src_stack->entries[u]) < 0)
             HGOTO_ERROR(H5E_ERROR, H5E_CANTSET, FAIL, "can't set error entry");
 
         /* Increment # of errors in destination stack */
         dst_stack->nused++;
-
-        /* Check for destination stack full */
-        if (dst_stack->nused >= H5E_MAX_ENTRIES)
-            break;
     } /* end for */
 
 done:
