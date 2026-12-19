@@ -2236,6 +2236,331 @@ error:
 } /* test_stats_collection */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_pb_stale_mf_slist_zero()
+ *
+ * Purpose:     Verify that stale entries in page_buf->mf_slist_ptr do not
+ *              cause a subsequent write miss after eviction to skip disk
+ *              read and silently zero out live sibling data on the page.
+ *
+ * Return:      0 on success, 1 on failure
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_pb_stale_mf_slist_zero(hid_t orig_fapl)
+{
+    char          filename[FILENAME_LEN];
+    hid_t         fcpl = H5I_INVALID_HID;
+    hid_t         fapl = H5I_INVALID_HID;
+    hid_t         fid  = H5I_INVALID_HID;
+    hid_t         dcpl = H5I_INVALID_HID;
+    hid_t         sid  = H5I_INVALID_HID;
+    hid_t         d1   = H5I_INVALID_HID;
+    hid_t         d2   = H5I_INVALID_HID;
+    hid_t         ev[6];
+    hsize_t       dims[1] = {2048};
+    unsigned char buf[2048];
+    unsigned char out[2048];
+
+    TESTING("Page buffer clears stale mf_slist_ptr entries before eviction");
+
+    for (size_t i = 0; i < 6; i++)
+        ev[i] = H5I_INVALID_HID;
+
+    h5_fixname(FILENAME[0], orig_fapl, filename, sizeof(filename));
+
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 ||
+        H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, 0, (hsize_t)1) < 0 ||
+        H5Pset_file_space_page_size(fcpl, (hsize_t)4096) < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcopy(orig_fapl)) < 0 || H5Pset_page_buffer_size(fapl, (size_t)8192, 0, 0) < 0 ||
+        H5Pset_sieve_buf_size(fapl, (size_t)0) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+        TEST_ERROR;
+
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_alloc_time(dcpl, H5D_ALLOC_TIME_EARLY) < 0 ||
+        H5Pset_fill_time(dcpl, H5D_FILL_TIME_NEVER) < 0 || (sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+
+    if ((d1 = H5Dcreate2(fid, "d1", H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0 ||
+        (d2 = H5Dcreate2(fid, "d2", H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    for (size_t i = 0; i < 6; i++) {
+        char nm[16];
+        snprintf(nm, sizeof(nm), "ev%zu", i);
+        if ((ev[i] = H5Dcreate2(fid, nm, H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+    }
+
+    /* 1. Read d1 -> caches shared page P without clearing mf_slist_ptr */
+    if (H5Dread(d1, H5T_NATIVE_UCHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, out) < 0)
+        TEST_ERROR;
+    /* 2. Write d1 = 0xAA -> hits cached page P */
+    memset(buf, 0xAA, sizeof(buf));
+    if (H5Dwrite(d1, H5T_NATIVE_UCHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf) < 0)
+        TEST_ERROR;
+    /* 3. Read ev0..ev5 -> evicts P (flushing d1 to disk) */
+    for (size_t i = 0; i < 6; i++)
+        if (H5Dread(ev[i], H5T_NATIVE_UCHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, out) < 0)
+            TEST_ERROR;
+    /* 4. Write sibling d2 on page P -> misses PB; must read d1 back from disk */
+    memset(buf, 0xBB, sizeof(buf));
+    if (H5Dwrite(d2, H5T_NATIVE_UCHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf) < 0)
+        TEST_ERROR;
+
+    /* 5. Verify d1 still holds 0xAA */
+    memset(out, 0x55, sizeof(out));
+    if (H5Dread(d1, H5T_NATIVE_UCHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, out) < 0)
+        TEST_ERROR;
+    for (size_t i = 0; i < sizeof(out); i++)
+        if (out[i] != 0xAA)
+            TEST_ERROR;
+
+    for (size_t i = 0; i < 6; i++)
+        if (H5Dclose(ev[i]) < 0)
+            TEST_ERROR;
+    if (H5Dclose(d2) < 0 || H5Dclose(d1) < 0 || H5Sclose(sid) < 0 || H5Pclose(dcpl) < 0 ||
+        H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        for (size_t i = 0; i < 6; i++)
+            H5Dclose(ev[i]);
+        H5Dclose(d2);
+        H5Dclose(d1);
+        H5Sclose(sid);
+        H5Pclose(dcpl);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* test_pb_stale_mf_slist_zero */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_pb_read_unaligned_middle_page()
+ *
+ * Purpose:     Verify that unaligned multi-page raw reads in H5PB_read
+ *              place dirty middle pages at buf + (search_addr - addr)
+ *              rather than buf + (i * page_size) (avoiding shift/overflow).
+ *
+ * Return:      0 on success, 1 on failure
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_pb_read_unaligned_middle_page(hid_t orig_fapl)
+{
+    char         filename[FILENAME_LEN];
+    const size_t page_sz = 4096;
+    hsize_t      dims[1] = {4096};
+    hsize_t      one     = 1;
+    hsize_t      daddr, p_off_elems, pos0, pos1, pos2, rcnt;
+    uint32_t     marker0 = 0xAAAA0000U;
+    uint32_t     marker1 = 0xBBBB1111U;
+    uint32_t     marker2 = 0xCCCC2222U;
+    uint32_t    *init    = NULL;
+    uint32_t    *rbuf    = NULL;
+    hid_t        fcpl    = H5I_INVALID_HID;
+    hid_t        fapl    = H5I_INVALID_HID;
+    hid_t        fid     = H5I_INVALID_HID;
+    hid_t        sp      = H5I_INVALID_HID;
+    hid_t        m1      = H5I_INVALID_HID;
+    hid_t        mr      = H5I_INVALID_HID;
+    hid_t        dcpl    = H5I_INVALID_HID;
+    hid_t        did     = H5I_INVALID_HID;
+
+    TESTING("Page buffer H5PB_read unaligned multi-page middle-page offset");
+
+    h5_fixname(FILENAME[0], orig_fapl, filename, sizeof(filename));
+
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 ||
+        H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, 0, (hsize_t)1) < 0 ||
+        H5Pset_file_space_page_size(fcpl, (hsize_t)page_sz) < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcopy(orig_fapl)) < 0 ||
+        H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0 ||
+        H5Pset_page_buffer_size(fapl, 16 * page_sz, 0, 0) < 0 || H5Pset_sieve_buf_size(fapl, (size_t)0) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0 ||
+        (sp = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+        H5Pset_alloc_time(dcpl, H5D_ALLOC_TIME_EARLY) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_UINT32, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    if (NULL == (init = (uint32_t *)malloc(4096 * sizeof(uint32_t))))
+        TEST_ERROR;
+    for (uint32_t i = 0; i < 4096; i++)
+        init[i] = 0x10000000U + i;
+    if (H5Dwrite(did, H5T_NATIVE_UINT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, init) < 0)
+        TEST_ERROR;
+    free(init);
+    init = NULL;
+
+    if (HADDR_UNDEF == (daddr = H5Dget_offset(did)))
+        TEST_ERROR;
+    p_off_elems = (page_sz - (daddr % page_sz)) / sizeof(uint32_t);
+    pos0        = (p_off_elems > 10) ? (p_off_elems - 10) : 0;
+    pos1        = p_off_elems + 10;
+    pos2        = p_off_elems + 1024 + 5;
+
+    if ((m1 = H5Screate_simple(1, &one, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos0, NULL, &one, NULL) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_UINT32, m1, sp, H5P_DEFAULT, &marker0) < 0 ||
+        H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos1, NULL, &one, NULL) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_UINT32, m1, sp, H5P_DEFAULT, &marker1) < 0 ||
+        H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos2, NULL, &one, NULL) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_UINT32, m1, sp, H5P_DEFAULT, &marker2) < 0)
+        TEST_ERROR;
+
+    rcnt = 1500; /* 6000 bytes spanning 3 dirty pages */
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos0, NULL, &rcnt, NULL) < 0 ||
+        (mr = H5Screate_simple(1, &rcnt, NULL)) < 0 ||
+        NULL == (rbuf = (uint32_t *)calloc((size_t)rcnt, sizeof(uint32_t))))
+        TEST_ERROR;
+    if (H5Dread(did, H5T_NATIVE_UINT32, mr, sp, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (rbuf[0] != marker0 || rbuf[pos1 - pos0] != marker1 || rbuf[pos2 - pos0] != marker2)
+        TEST_ERROR;
+
+    free(rbuf);
+    rbuf = NULL;
+    if (H5Sclose(mr) < 0 || H5Sclose(m1) < 0 || H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 ||
+        H5Sclose(sp) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    free(rbuf);
+    free(init);
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(mr);
+        H5Sclose(m1);
+        H5Dclose(did);
+        H5Pclose(dcpl);
+        H5Sclose(sp);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* test_pb_read_unaligned_middle_page */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_pb_read_sparse_slist()
+ *
+ * Purpose:     Verify that multi-page raw reads in H5PB_read handle
+ *              non-contiguous cached pages in page_buf->slist_ptr without
+ *              pairing a later cached page with an uncached middle page.
+ *
+ * Return:      0 on success, 1 on failure
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_pb_read_sparse_slist(hid_t orig_fapl)
+{
+    char         filename[FILENAME_LEN];
+    const size_t page_sz = 4096;
+    hsize_t      dims[1] = {4096};
+    hsize_t      one     = 1;
+    hsize_t      pos0    = 0;
+    hsize_t      pos2    = 2048;
+    hsize_t      rcnt    = 3072;
+    uint32_t     m0      = 0xDEAD0000U;
+    uint32_t     m2      = 0xBEEF2222U;
+    uint32_t    *init    = NULL;
+    uint32_t    *rbuf    = NULL;
+    hid_t        fcpl    = H5I_INVALID_HID;
+    hid_t        fapl    = H5I_INVALID_HID;
+    hid_t        fid     = H5I_INVALID_HID;
+    hid_t        sp      = H5I_INVALID_HID;
+    hid_t        m1      = H5I_INVALID_HID;
+    hid_t        mr      = H5I_INVALID_HID;
+    hid_t        dcpl    = H5I_INVALID_HID;
+    hid_t        did     = H5I_INVALID_HID;
+
+    TESTING("Page buffer H5PB_read handles non-contiguous cached skip-list pages");
+
+    h5_fixname(FILENAME[0], orig_fapl, filename, sizeof(filename));
+
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0 ||
+        H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, 0, (hsize_t)1) < 0 ||
+        H5Pset_file_space_page_size(fcpl, (hsize_t)page_sz) < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcopy(orig_fapl)) < 0 ||
+        H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0 ||
+        H5Pset_page_buffer_size(fapl, 16 * page_sz, 0, 0) < 0 || H5Pset_sieve_buf_size(fapl, (size_t)0) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0 ||
+        (sp = H5Screate_simple(1, dims, NULL)) < 0 || (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
+        H5Pset_alloc_time(dcpl, H5D_ALLOC_TIME_EARLY) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_UINT32, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    if (NULL == (init = (uint32_t *)malloc(4096 * sizeof(uint32_t))))
+        TEST_ERROR;
+    for (uint32_t i = 0; i < 4096; i++)
+        init[i] = 0x10000000U + i;
+    if (H5Dwrite(did, H5T_NATIVE_UINT32, H5S_ALL, H5S_ALL, H5P_DEFAULT, init) < 0)
+        TEST_ERROR;
+    free(init);
+    init = NULL;
+
+    if ((m1 = H5Screate_simple(1, &one, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos0, NULL, &one, NULL) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_UINT32, m1, sp, H5P_DEFAULT, &m0) < 0 ||
+        H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos2, NULL, &one, NULL) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_UINT32, m1, sp, H5P_DEFAULT, &m2) < 0)
+        TEST_ERROR;
+
+    if (H5Sselect_hyperslab(sp, H5S_SELECT_SET, &pos0, NULL, &rcnt, NULL) < 0 ||
+        (mr = H5Screate_simple(1, &rcnt, NULL)) < 0 ||
+        NULL == (rbuf = (uint32_t *)calloc((size_t)rcnt, sizeof(uint32_t))))
+        TEST_ERROR;
+    if (H5Dread(did, H5T_NATIVE_UINT32, mr, sp, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (rbuf[0] != m0 || rbuf[1024] != (0x10000000U + 1024U) || rbuf[2048] != m2)
+        TEST_ERROR;
+
+    free(rbuf);
+    rbuf = NULL;
+    if (H5Sclose(mr) < 0 || H5Sclose(m1) < 0 || H5Dclose(did) < 0 || H5Pclose(dcpl) < 0 ||
+        H5Sclose(sp) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    free(rbuf);
+    free(init);
+    H5E_BEGIN_TRY
+    {
+        H5Sclose(mr);
+        H5Sclose(m1);
+        H5Dclose(did);
+        H5Pclose(dcpl);
+        H5Sclose(sp);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+    }
+    H5E_END_TRY
+    return 1;
+} /* test_pb_read_sparse_slist */
+
+/*-------------------------------------------------------------------------
  * Function:    main()
  *
  * Purpose:     Main function for the page buffer tests.
@@ -2287,6 +2612,9 @@ main(void)
     nerrors += test_min_threshold_all_meta_types(fapl, driver_name);
     nerrors += test_stats_collection(fapl, driver_name);
     nerrors += test_pb_fapl_tolerance_at_open();
+    nerrors += test_pb_stale_mf_slist_zero(fapl);
+    nerrors += test_pb_read_unaligned_middle_page(fapl);
+    nerrors += test_pb_read_sparse_slist(fapl);
 
     h5_delete_all_test_files(FILENAME, fapl);
     H5Pclose(fapl);
