@@ -2544,6 +2544,9 @@ H5S_select_project_intersection(H5S_t *src_space, H5S_t *dst_space, H5S_t *src_i
              * H5S_SELECT_INTERSECT_BLOCK will likely be O(N) either way.  -NAF */
             if (H5S_GET_SELECT_TYPE(src_intersect_space) == H5S_SEL_POINTS) {
                 H5S_pnt_node_t *curr_pnt = src_intersect_space->select.sel_info.pnt_lst->head;
+                hsize_t         ones[H5S_MAX_RANK];
+                hsize_t         adj_pnt[H5S_MAX_RANK];
+                unsigned        u;
 
                 /* Create dataspace and copy extent */
                 if (NULL == (tmp_src_intersect_space = H5S_create(H5S_SIMPLE)))
@@ -2553,20 +2556,33 @@ H5S_select_project_intersection(H5S_t *src_space, H5S_t *dst_space, H5S_t *src_i
                                           false) < 0)
                     HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL,
                                 "unable to copy source intersect space extent");
+                if (H5S_select_none(tmp_src_intersect_space) < 0)
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't reset temporary selection");
 
-                /* Iterate over points */
+                for (u = 0; u < src_intersect_space->extent.rank; u++)
+                    ones[u] = 1;
+
+                /* Iterate over points using hyperslab OR so arbitrary order,
+                 * duplicates, offsets, and low/high bounds are handled safely */
                 for (curr_pnt = src_intersect_space->select.sel_info.pnt_lst->head; curr_pnt;
-                     curr_pnt = curr_pnt->next)
-                    /* Add point to hyperslab selection */
-                    if (H5S_hyper_add_span_element(tmp_src_intersect_space, src_intersect_space->extent.rank,
-                                                   curr_pnt->pnt) < 0)
+                     curr_pnt = curr_pnt->next) {
+                    const hsize_t *pt_coords = curr_pnt->pnt;
+                    if (src_intersect_space->select.offset_changed) {
+                        for (u = 0; u < src_intersect_space->extent.rank; u++)
+                            adj_pnt[u] =
+                                (hsize_t)((hssize_t)curr_pnt->pnt[u] + src_intersect_space->select.offset[u]);
+                        pt_coords = adj_pnt;
+                    }
+                    if (H5S_select_hyperslab(tmp_src_intersect_space, H5S_SELECT_OR, pt_coords, NULL, ones,
+                                             NULL) < 0)
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL,
                                     "can't add point to temporary dataspace selection");
+                }
 
                 /* Redirect local src_intersect_space pointer (will not affect
                  * calling function) */
                 src_intersect_space = tmp_src_intersect_space;
-            } /* end for */
+            } /* end if */
 
             /* By this point, src_intersect_space must be a hyperslab selection */
             assert(H5S_GET_SELECT_TYPE(src_intersect_space) == H5S_SEL_HYPERSLABS);

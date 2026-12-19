@@ -5951,10 +5951,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
     tail_span = span_tree->tail;
 
     /* Determine if tail span includes a portion of the coordinate */
-    /* (Should never happen with the lowest level in the span tree) */
     if (coords[0] >= tail_span->low && coords[0] <= tail_span->high) {
         H5S_hyper_span_t *prev_down_tail_span;      /* Pointer to previous down spans' tail pointer */
         hsize_t           prev_down_tail_span_high; /* Value of previous down spans' tail's high value */
+
+        /* Duplicate element at bottom level is already covered */
+        if (rank == 1)
+            HGOTO_DONE(SUCCEED);
 
         /* Retain into about down spans' tail */
         prev_down_tail_span      = tail_span->down->tail;
@@ -5965,7 +5968,7 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
         if (H5S__hyper_add_span_element_helper(tail_span->down, rank - 1, &coords[1], first_dim_modified) < 0)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTINSERT, FAIL, "can't insert coordinate into span tree");
 
-        /* Check & update high bounds for lower dimensions */
+        /* Check & update low/high bounds for lower dimensions */
         if (*first_dim_modified >= 0) {
             unsigned first_dim;             /* First dimension modified, relative to this span tree */
             bool     first_dim_set = false; /* Whether first dimension modified is set */
@@ -5980,6 +5983,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
             /* Iterate through coordinates */
             for (u = first_dim; u < rank; u++) {
                 /* Check if coordinate is outside the bounds for this span tree */
+                if (coords[u] < span_tree->low_bounds[u]) {
+                    span_tree->low_bounds[u] = coords[u];
+                    if (!first_dim_set) {
+                        *first_dim_modified = (int)u;
+                        first_dim_set       = true;
+                    }
+                }
                 if (coords[u] > span_tree->high_bounds[u]) {
                     /* Update high bounds for this tree */
                     span_tree->high_bounds[u] = coords[u];
@@ -6131,10 +6141,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
         assert(coords[0] > span_tree->high_bounds[0]);
         span_tree->high_bounds[0] = coords[0];
 
-        /* Update high bounds for dimensions below this one */
-        for (u = 1; u < rank; u++)
+        /* Update low and high bounds for dimensions below this one */
+        for (u = 1; u < rank; u++) {
+            if (coords[u] < span_tree->low_bounds[u])
+                span_tree->low_bounds[u] = coords[u];
             if (coords[u] > span_tree->high_bounds[u])
                 span_tree->high_bounds[u] = coords[u];
+        }
 
         /* Need to signal to higher dimensions that high bounds changed */
         *first_dim_modified = 0;
