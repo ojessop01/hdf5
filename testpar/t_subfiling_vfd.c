@@ -3729,8 +3729,7 @@ test_stripe_aligned_io_and_eof(void)
     }
 
     /* Ensure subfile 0 reaches exact 4096-byte stripe boundary even if SF-1 failed */
-    VRFY((H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, (size_t)4095, buf) >= 0),
-         "H5FDwrite 4095");
+    VRFY((H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, (size_t)4095, buf) >= 0), "H5FDwrite 4095");
     VRFY((H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)4095, (size_t)1, buf) >= 0), "H5FDwrite +1");
     VRFY((H5FDclose(file) >= 0), "H5FDclose RW");
 
