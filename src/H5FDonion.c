@@ -981,19 +981,15 @@ H5FD__onion_open(const char *filename, unsigned flags, hid_t fapl_id, haddr_t ma
         HGOTO_ERROR(H5E_VFL, H5E_CANTALLOC, NULL, "unable to allocate recovery name string");
     snprintf(recovery_file_nameery, strlen(name_onion) + 10, "%s.recovery", name_onion);
     file->recovery_file_name = recovery_file_nameery;
+    recovery_file_nameery    = NULL;
 
-    if (NULL == (file->recovery_file_name = H5MM_malloc(sizeof(char) * (strlen(name_onion) + 10))))
-        HGOTO_ERROR(H5E_VFL, H5E_CANTALLOC, NULL, "unable to allocate recovery name string");
-    snprintf(file->recovery_file_name, strlen(name_onion) + 10, "%s.recovery", name_onion);
+    /* Initialize file structure fields before reading file->fa */
+    H5MM_memcpy(&(file->fa), fa, sizeof(H5FD_onion_fapl_info_t));
 
     /* Translate H5P_DEFAULT to a real fapl ID, if necessary */
     backing_fapl_id = H5FD__onion_get_legit_fapl_id(file->fa.backing_fapl_id);
     if (H5I_INVALID_HID == backing_fapl_id)
         HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, NULL, "invalid backing FAPL ID");
-
-    /* Initialize file structure fields */
-
-    H5MM_memcpy(&(file->fa), fa, sizeof(H5FD_onion_fapl_info_t));
 
     file->header.version   = H5FD_ONION_HEADER_VERSION_CURR;
     file->header.page_size = file->fa.page_size; /* guarded on FAPL-set */
@@ -1252,10 +1248,11 @@ done:
 static herr_t
 H5FD__onion_open_rw(H5FD_onion_t *file, unsigned int flags, haddr_t maxaddr, bool new_open)
 {
-    unsigned char *buf       = NULL;
-    size_t         size      = 0;
-    uint32_t       checksum  = 0;
-    herr_t         ret_value = SUCCEED;
+    unsigned char *buf             = NULL;
+    hid_t          backing_fapl_id = H5I_INVALID_HID;
+    size_t         size            = 0;
+    uint32_t       checksum        = 0;
+    herr_t         ret_value       = SUCCEED;
 
     FUNC_ENTER_PACKAGE
 
@@ -1267,8 +1264,11 @@ H5FD__onion_open_rw(H5FD_onion_t *file, unsigned int flags, haddr_t maxaddr, boo
         HGOTO_ERROR(H5E_VFL, H5E_UNSUPPORTED, FAIL, "can't write-open write-locked file");
 
     /* Copy history to recovery file */
+    backing_fapl_id = H5FD__onion_get_legit_fapl_id(file->fa.backing_fapl_id);
+    if (H5I_INVALID_HID == backing_fapl_id)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "invalid backing FAPL ID");
     if (H5FD_open(false, &file->recovery_file, file->recovery_file_name,
-                  (flags | H5F_ACC_CREAT | H5F_ACC_TRUNC), file->fa.backing_fapl_id, maxaddr) < 0)
+                  (flags | H5F_ACC_CREAT | H5F_ACC_TRUNC), backing_fapl_id, maxaddr) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTOPENFILE, FAIL, "unable to create recovery file");
 
     if (0 == (size = H5FD__onion_write_history(&file->history, file->recovery_file, 0, 0)))
@@ -1372,7 +1372,7 @@ H5FD__onion_read(H5FD_t *_file, H5FD_mem_t type, hid_t H5_ATTR_UNUSED dxpl_id, h
 
         page_readsize = (size_t)page_size - page_gap_head - page_gap_tail;
 
-        if (true == file->is_open_rw && file->fa.revision_num != 0 &&
+        if (true == file->is_open_rw && file->rev_index != NULL &&
             H5FD__onion_revision_index_find(file->rev_index, page_i, &entry_out)) {
             /* Page exists in 'live' revision index */
             if (H5FD_read(file->onion_file, H5FD_MEM_DRAW, entry_out->phys_addr + page_gap_head,

@@ -1382,6 +1382,10 @@ H5FD__core_write(H5FD_t *_file, H5FD_mem_t H5_ATTR_UNUSED type, hid_t H5_ATTR_UN
         file->eof = new_eof;
     } /* end if */
 
+    /* Nothing to write for a zero-byte request */
+    if (0 == size)
+        HGOTO_DONE(SUCCEED);
+
     /* Add the buffer region to the dirty list if using that optimization */
     if (file->dirty_list) {
         haddr_t start = addr;

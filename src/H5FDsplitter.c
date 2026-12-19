@@ -556,7 +556,7 @@ H5FD__splitter_flush(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, bool closing)
     /* Public API for dxpl "context" */
     if (H5FDflush(file->rw_file, dxpl_id, closing) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTFLUSH, FAIL, "unable to flush R/W file");
-    if (H5FDflush(file->wo_file, dxpl_id, closing) < 0)
+    if (file->wo_file != NULL && H5FDflush(file->wo_file, dxpl_id, closing) < 0)
         H5FD_SPLITTER_WO_ERROR(file, __func__, H5E_VFL, H5E_CANTFLUSH, FAIL, "unable to flush W/O file")
 
 done:
@@ -634,7 +634,7 @@ H5FD__splitter_write(H5FD_t *_file, H5FD_mem_t type, hid_t dxpl_id, haddr_t addr
     /* Public API for dxpl "context" */
     if (H5FDwrite(file->rw_file, type, dxpl_id, addr, size, buf) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_WRITEERROR, FAIL, "R/W file write failed");
-    if (H5FDwrite(file->wo_file, type, dxpl_id, addr, size, buf) < 0)
+    if (file->wo_file != NULL && H5FDwrite(file->wo_file, type, dxpl_id, addr, size, buf) < 0)
         H5FD_SPLITTER_WO_ERROR(file, __func__, H5E_VFL, H5E_WRITEERROR, FAIL, "unable to write W/O file")
 
 done:
@@ -971,12 +971,11 @@ H5FD__splitter_set_eoa(H5FD_t *_file, H5FD_mem_t H5_ATTR_UNUSED type, haddr_t ad
     /* Sanity check */
     assert(file);
     assert(file->rw_file);
-    assert(file->wo_file);
 
     if (H5FD_set_eoa(file->rw_file, type, addr) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTSET, FAIL, "H5FDset_eoa failed for R/W file");
 
-    if (H5FD_set_eoa(file->wo_file, type, addr) < 0)
+    if (file->wo_file != NULL && H5FD_set_eoa(file->wo_file, type, addr) < 0)
         H5FD_SPLITTER_WO_ERROR(file, __func__, H5E_VFL, H5E_CANTSET, FAIL, "unable to set EOA for W/O file")
 
 done:
@@ -1036,12 +1035,11 @@ H5FD__splitter_truncate(H5FD_t *_file, hid_t dxpl_id, bool closing)
 
     assert(file);
     assert(file->rw_file);
-    assert(file->wo_file);
 
     if (H5FDtruncate(file->rw_file, dxpl_id, closing) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTUPDATE, FAIL, "unable to truncate R/W file");
 
-    if (H5FDtruncate(file->wo_file, dxpl_id, closing) < 0)
+    if (file->wo_file != NULL && H5FDtruncate(file->wo_file, dxpl_id, closing) < 0)
         H5FD_SPLITTER_WO_ERROR(file, __func__, H5E_VFL, H5E_CANTUPDATE, FAIL, "unable to truncate W/O file")
 
 done:
@@ -1393,7 +1391,7 @@ H5FD__splitter_alloc(H5FD_t *_file, H5FD_mem_t type, hid_t dxpl_id, hsize_t size
     if ((ret_value = H5FDalloc(file->rw_file, type, dxpl_id, size)) == HADDR_UNDEF)
         HGOTO_ERROR(H5E_VFL, H5E_CANTINIT, HADDR_UNDEF, "unable to allocate for R/W file");
 
-    if (H5FDalloc(file->wo_file, type, dxpl_id, size) == HADDR_UNDEF)
+    if (file->wo_file != NULL && H5FDalloc(file->wo_file, type, dxpl_id, size) == HADDR_UNDEF)
         H5FD_SPLITTER_WO_ERROR(file, __func__, H5E_VFL, H5E_CANTINIT, HADDR_UNDEF,
                                "unable to alloc for W/O file")
 
@@ -1456,7 +1454,7 @@ H5FD__splitter_free(H5FD_t *_file, H5FD_mem_t type, hid_t dxpl_id, haddr_t addr,
     if (H5FDfree(file->rw_file, type, dxpl_id, addr, size) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTFREE, FAIL, "unable to free for R/W file");
 
-    if (H5FDfree(file->wo_file, type, dxpl_id, addr, size) < 0)
+    if (file->wo_file != NULL && H5FDfree(file->wo_file, type, dxpl_id, addr, size) < 0)
         H5FD_SPLITTER_WO_ERROR(file, __func__, H5E_VFL, H5E_CANTINIT, FAIL, "unable to free for W/O file")
 
 done:
