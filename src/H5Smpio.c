@@ -343,8 +343,20 @@ H5S__mpio_point_type(const H5S_t *space, size_t elmt_size, MPI_Datatype *new_typ
     /* Iterate through list of elements */
     curr = space->select.sel_info.pnt_lst->head;
     for (u = 0; u < num_points; u++) {
+        hsize_t        pnt[H5S_MAX_RANK];
+        const hsize_t *eff_pnt = curr->pnt;
+
+        /* Apply selection offset if active */
+        if (space->select.offset_changed) {
+            unsigned dim;
+
+            for (dim = 0; dim < space->extent.rank; dim++)
+                pnt[dim] = (hsize_t)((hssize_t)curr->pnt[dim] + space->select.offset[dim]);
+            eff_pnt = pnt;
+        }
+
         /* Calculate the displacement of the current point */
-        hsize_t disp_tmp = H5VM_array_offset(space->extent.rank, space->extent.size, curr->pnt);
+        hsize_t disp_tmp = H5VM_array_offset(space->extent.rank, space->extent.size, eff_pnt);
         if (disp_tmp > LONG_MAX) /* Maximum value of type long */
             HGOTO_ERROR(H5E_DATASET, H5E_BADVALUE, FAIL, "disp overflow");
         disp[u] = (MPI_Aint)disp_tmp;
