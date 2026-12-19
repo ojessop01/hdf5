@@ -7694,6 +7694,15 @@ H5D__chunk_copy_cb(const H5D_chunk_rec_t *chunk_rec, void *_udata)
             assert(H5_addr_defined(ent->chunk_block.offset));
 
             H5_CHECKED_ASSIGN(nbytes, size_t, shared_fo->layout.u.chunk.size, hsize_t);
+            if (nbytes > udata->buf_size) {
+                void *new_buf;
+
+                if (NULL == (new_buf = H5MM_realloc(udata->buf, nbytes)))
+                    HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, H5_ITER_ERROR,
+                                "memory allocation failed for raw data chunk");
+                udata->buf      = new_buf;
+                udata->buf_size = nbytes;
+            }
             H5MM_memcpy(udata->buf, ent->chunk, nbytes);
         }
         else {
@@ -7784,9 +7793,20 @@ H5D__chunk_copy_cb(const H5D_chunk_rec_t *chunk_rec, void *_udata)
 
     udata->chunk_in_cache = false;
 
-    udata_dst.chunk_idx =
-        H5VM_array_offset_pre(udata_dst.common.layout->ndims - 1, udata_dst.common.layout->max_down_chunks,
-                              udata_dst.common.scaled);
+    if (H5D_CHUNK_IDX_EARRAY == udata_dst.common.layout->idx_type &&
+        udata_dst.common.layout->u.earray.unlim_dim > 0) {
+        hsize_t  swizzled_scaled[H5O_LAYOUT_NDIMS];
+        unsigned ndims_dst = udata_dst.common.layout->ndims - 1;
+
+        H5MM_memcpy(swizzled_scaled, udata_dst.common.scaled, ndims_dst * sizeof(swizzled_scaled[0]));
+        H5VM_swizzle_coords(hsize_t, swizzled_scaled, udata_dst.common.layout->u.earray.unlim_dim);
+        udata_dst.chunk_idx = H5VM_array_offset_pre(
+            ndims_dst, udata_dst.common.layout->u.earray.swizzled_max_down_chunks, swizzled_scaled);
+    }
+    else
+        udata_dst.chunk_idx =
+            H5VM_array_offset_pre(udata_dst.common.layout->ndims - 1,
+                                  udata_dst.common.layout->max_down_chunks, udata_dst.common.scaled);
 
     /* Allocate chunk in the file */
     if (H5D__chunk_file_alloc(udata->idx_info_dst, NULL, &udata_dst.chunk_block, &need_insert,
@@ -7893,6 +7913,31 @@ H5D__chunk_copy(H5F_t *f_src, H5O_layout_t *layout_src, H5F_t *f_dst, H5O_layout
         /* Set the destination layout chunk information */
         if (H5D__chunk_set_info_real(&layout_dst->u.chunk, ndims, curr_dims, max_dims) < 0)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTSET, FAIL, "can't set destination layout's chunk info");
+
+        /* Initialize unlimited dimension & swizzled down-chunks for extensible array indices */
+        if (H5D_CHUNK_IDX_EARRAY == layout_src->u.chunk.idx_type ||
+            H5D_CHUNK_IDX_EARRAY == layout_dst->u.chunk.idx_type) {
+            unsigned unlim_dim = 0;
+
+            for (unsigned u = 0; u < ndims; u++)
+                if (H5S_UNLIMITED == max_dims[u]) {
+                    unlim_dim = u;
+                    break;
+                }
+
+            if (H5D_CHUNK_IDX_EARRAY == layout_src->u.chunk.idx_type) {
+                layout_src->u.chunk.u.earray.unlim_dim = unlim_dim;
+                if (layout_src->storage.u.chunk.ops->resize &&
+                    (layout_src->storage.u.chunk.ops->resize)(&layout_src->u.chunk) < 0)
+                    HGOTO_ERROR(H5E_DATASET, H5E_CANTSET, FAIL, "can't resize source layout's chunk index");
+            }
+            if (H5D_CHUNK_IDX_EARRAY == layout_dst->u.chunk.idx_type) {
+                layout_dst->u.chunk.u.earray.unlim_dim = unlim_dim;
+                if (layout_dst->storage.u.chunk.ops->resize &&
+                    (layout_dst->storage.u.chunk.ops->resize)(&layout_dst->u.chunk) < 0)
+                    HGOTO_ERROR(H5E_DATASET, H5E_CANTSET, FAIL, "can't resize dest layout's chunk index");
+            }
+        }
     } /* end block */
 
     /* Compose source & dest chunked index info structs */
