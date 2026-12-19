@@ -655,14 +655,17 @@ H5VL_pass_through_str_to_info(const char *str, void **_info)
     under_vol_id         = H5VLregister_connector_by_value((H5VL_class_value_t)under_vol_value, H5P_DEFAULT);
     under_vol_info_start = strchr(str, '{');
     under_vol_info_end   = strrchr(str, '}');
-    assert(under_vol_info_end > under_vol_info_start);
+    if (NULL == under_vol_info_start || NULL == under_vol_info_end ||
+        under_vol_info_end <= under_vol_info_start)
+        return -1;
     if (under_vol_info_end != (under_vol_info_start + 1)) {
-        char *under_vol_info_str;
+        size_t info_len = (size_t)((under_vol_info_end - under_vol_info_start) - 1);
+        char  *under_vol_info_str;
 
-        under_vol_info_str = (char *)malloc((size_t)(under_vol_info_end - under_vol_info_start));
-        memcpy(under_vol_info_str, under_vol_info_start + 1,
-               (size_t)((under_vol_info_end - under_vol_info_start) - 1));
-        *(under_vol_info_str + (under_vol_info_end - under_vol_info_start)) = '\0';
+        if (NULL == (under_vol_info_str = (char *)malloc(info_len + 1)))
+            return -1;
+        memcpy(under_vol_info_str, under_vol_info_start + 1, info_len);
+        under_vol_info_str[info_len] = '\0';
 
         H5VLconnector_str_to_info(under_vol_info_str, under_vol_id, &under_vol_info);
 
