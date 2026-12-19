@@ -11200,7 +11200,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                              * afterwards) */
                             if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
                                              udata->ds_span[udata->depth]->down,
-                                             udata->ds_rank - udata->depth, 1, udata->op_gen)))
+                                             udata->ds_rank - udata->depth - 1, 1, udata->op_gen)))
                                 HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL,
                                             "can't copy destination spans");
                             if (H5S__hyper_append_span(
@@ -11237,7 +11237,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                      * spans, we must copy it first (then release it
                      * afterwards) */
                     if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
-                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth, 1,
+                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth - 1, 1,
                                      udata->op_gen)))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy destination spans");
                     if (H5S__hyper_append_span(&udata->ps_span_info[udata->depth],
@@ -11342,7 +11342,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                              * afterwards) */
                             if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
                                              udata->ds_span[udata->depth]->down,
-                                             udata->ds_rank - udata->depth, 1, udata->op_gen)))
+                                             udata->ds_rank - udata->depth - 1, 1, udata->op_gen)))
                                 HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL,
                                             "can't copy destination spans");
                             if (H5S__hyper_append_span(
@@ -11379,7 +11379,7 @@ H5S__hyper_proj_int_build_proj(H5S_hyper_project_intersect_ud_t *udata)
                      * spans, we must copy it first (then release it
                      * afterwards) */
                     if (NULL == (copied_span_info = H5S__hyper_copy_span_helper(
-                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth, 1,
+                                     udata->ds_span[udata->depth]->down, udata->ds_rank - udata->depth - 1, 1,
                                      udata->op_gen)))
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy destination spans");
                     if (H5S__hyper_append_span(&udata->ps_span_info[udata->depth],
