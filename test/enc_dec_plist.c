@@ -349,9 +349,252 @@ error:
     return (-1);
 } /* end test_encode_decode_page_buf_size() */
 
+static size_t
+reg_dummy_filter_cb(unsigned int H5_ATTR_UNUSED flags, size_t H5_ATTR_UNUSED cd_nelmts,
+                    const unsigned int H5_ATTR_UNUSED cd_values[], size_t nbytes,
+                    size_t H5_ATTR_UNUSED *buf_size, void H5_ATTR_UNUSED **buf)
+{
+    return nbytes;
+}
+
+static int
+test_uint64_prop_encdec(void)
+{
+    hid_t    fapl = H5I_INVALID_HID, dec = H5I_INVALID_HID;
+    uint64_t val = 0x123456789ABCDEF0ULL, got = 0;
+    size_t   nalloc = 0;
+    void    *buf    = NULL;
+
+    TESTING("uint64_t property encode/decode preserves upper 32 bits");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset(fapl, "rfic_flags", &val) < 0)
+        TEST_ERROR;
+    if (H5Pencode2(fapl, NULL, &nalloc, fapl) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = malloc(nalloc)))
+        TEST_ERROR;
+    if (H5Pencode2(fapl, buf, &nalloc, fapl) < 0)
+        TEST_ERROR;
+    if ((dec = H5Pdecode(buf)) < 0)
+        TEST_ERROR;
+    if (H5Pget(dec, "rfic_flags", &got) < 0)
+        TEST_ERROR;
+    if (got != val)
+        FAIL_PUTS_ERROR("uint64_t property value truncated during encode/decode\n");
+
+    free(buf);
+    if (H5Pclose(dec) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dec);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_long_filter_name_encdec(void)
+{
+    const char  *fname = "encdec_long_filter.h5";
+    H5Z_class2_t fcls;
+    hid_t        fid = H5I_INVALID_HID, dcpl = H5I_INVALID_HID, sid = H5I_INVALID_HID;
+    hid_t        did = H5I_INVALID_HID, fapl = H5I_INVALID_HID, dec = H5I_INVALID_HID;
+    hsize_t      dims[1] = {16}, cdim[1] = {16};
+    unsigned     cd[1] = {0x41424344}, cd_out[1] = {0}, flg = 0;
+    size_t       ncd = 1, nalloc = 0;
+    char         name_dec[64] = {0};
+    void        *buf          = NULL;
+    bool         registered   = false;
+    htri_t       eq;
+
+    TESTING("pipeline encode/decode preserves filter names >= H5Z_COMMON_NAME_LEN");
+
+    memset(&fcls, 0, sizeof(fcls));
+    fcls.version         = H5Z_CLASS_T_VERS;
+    fcls.id              = 32098;
+    fcls.encoder_present = 1;
+    fcls.decoder_present = 1;
+    fcls.name            = "ABCDEFGHIJKLMNOP";
+    fcls.filter          = reg_dummy_filter_cb;
+    if (H5Zregister(&fcls) < 0)
+        TEST_ERROR;
+    registered = true;
+
+    if ((fid = H5Fcreate(fname, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_chunk(dcpl, 1, cdim) < 0 ||
+        H5Pset_filter(dcpl, 32098, H5Z_FLAG_OPTIONAL, 1, cd) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Pclose(dcpl) < 0 || H5Fclose(fid) < 0)
+        TEST_ERROR;
+    did = sid = dcpl = fid = H5I_INVALID_HID;
+
+    if ((fid = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT)) < 0 ||
+        (did = H5Dopen2(fid, "d", H5P_DEFAULT)) < 0 || (dcpl = H5Dget_create_plist(did)) < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pencode2(dcpl, NULL, &nalloc, fapl) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = malloc(nalloc)))
+        TEST_ERROR;
+    if (H5Pencode2(dcpl, buf, &nalloc, fapl) < 0 || (dec = H5Pdecode(buf)) < 0)
+        TEST_ERROR;
+
+    eq = H5Pequal(dcpl, dec);
+    if (H5Pget_filter2(dec, 0, &flg, &ncd, cd_out, sizeof(name_dec), name_dec, NULL) < 0)
+        TEST_ERROR;
+    if (eq != 1 || strcmp(name_dec, "ABCDEFGHIJKLMNOP") != 0)
+        FAIL_PUTS_ERROR("decoded long filter name did not match original\n");
+
+    free(buf);
+    if (H5Pclose(dec) < 0 || H5Pclose(fapl) < 0 || H5Pclose(dcpl) < 0 || H5Dclose(did) < 0 ||
+        H5Fclose(fid) < 0)
+        TEST_ERROR;
+    H5Zunregister(32098);
+    HDremove(fname);
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dec);
+        H5Pclose(fapl);
+        H5Pclose(dcpl);
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        if (registered)
+            H5Zunregister(32098);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return 1;
+}
+
+static int
+test_driver_by_name_value_refcount(void)
+{
+    hid_t fapl = H5I_INVALID_HID;
+    int   ref_before, ref_after;
+
+    TESTING("H5Pset_driver_by_name/value does not leak VFD ID references");
+
+    ref_before = H5Iget_ref(H5FD_SEC2);
+    if (ref_before < 0)
+        TEST_ERROR;
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_driver_by_name(fapl, "sec2", NULL) < 0)
+        TEST_ERROR;
+    if (H5Pset_driver_by_value(fapl, H5_VFD_SEC2, NULL) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    fapl = H5I_INVALID_HID;
+
+    ref_after = H5Iget_ref(H5FD_SEC2);
+    if (ref_after != ref_before)
+        FAIL_PUTS_ERROR("VFD ID reference count leaked after H5Pset_driver_by_name/value\n");
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+static int
+test_layout_cmp_and_64bit_enc(void)
+{
+    hid_t   p1 = H5I_INVALID_HID, p2 = H5I_INVALID_HID, fapl = H5I_INVALID_HID, dec = H5I_INVALID_HID;
+    hsize_t c1[1] = {10}, c2[1] = {9999}, cbig[1] = {(hsize_t)1 << 33};
+    size_t  nalloc = 0;
+    void   *buf    = NULL;
+    htri_t  eq;
+
+    TESTING("chunked layout comparison (all dims and ndims==0) and >=2^32 chunk encode");
+
+    /* 1. Different last chunk dim must not compare equal (P-6) */
+    if ((p1 = H5Pcreate(H5P_DATASET_CREATE)) < 0 || (p2 = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(p1, 1, c1) < 0 || H5Pset_chunk(p2, 1, c2) < 0)
+        TEST_ERROR;
+    eq = H5Pequal(p1, p2);
+    if (eq != 0)
+        FAIL_PUTS_ERROR("H5Pequal ignored last chunk dimension\n");
+    if (H5Pclose(p1) < 0 || H5Pclose(p2) < 0)
+        TEST_ERROR;
+    p1 = p2 = H5I_INVALID_HID;
+
+    /* 2. Chunk dim >= 2^32 encode buffer sizing must include 2-byte version header (P-5) */
+    if ((p1 = H5Pcreate(H5P_DATASET_CREATE)) < 0 || (fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(p1, 1, cbig) < 0)
+        TEST_ERROR;
+    if (H5Pencode2(p1, NULL, &nalloc, fapl) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = malloc(nalloc)))
+        TEST_ERROR;
+    if (H5Pencode2(p1, buf, &nalloc, fapl) < 0 || (dec = H5Pdecode(buf)) < 0)
+        TEST_ERROR;
+    if (H5Pequal(p1, dec) != 1)
+        FAIL_PUTS_ERROR("64-bit chunk dimension encode/decode mismatch\n");
+    free(buf);
+    buf = NULL;
+    if (H5Pclose(dec) < 0 || H5Pclose(fapl) < 0 || H5Pclose(p1) < 0)
+        TEST_ERROR;
+    dec = fapl = p1 = H5I_INVALID_HID;
+
+    /* 3. H5D_CHUNKED with ndims==0 must not underflow loop bound (P-6) */
+    if ((p1 = H5Pcreate(H5P_DATASET_CREATE)) < 0 || (p2 = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_layout(p1, H5D_CHUNKED) < 0 || H5Pset_layout(p2, H5D_CHUNKED) < 0)
+        TEST_ERROR;
+    if (H5Pequal(p1, p2) != 1)
+        FAIL_PUTS_ERROR("H5Pequal failed on H5D_CHUNKED with ndims == 0\n");
+    if (H5Pclose(p1) < 0 || H5Pclose(p2) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dec);
+        H5Pclose(fapl);
+        H5Pclose(p1);
+        H5Pclose(p2);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 int
 main(void)
 {
+    int          reg_errors = 0;
     hid_t        dcpl;                            /* dataset create prop. list */
     hid_t        dapl;                            /* dataset access prop. list */
     hid_t        dxpl;                            /* dataset xfer prop. list */
@@ -411,6 +654,14 @@ main(void)
 
     H5AC_cache_image_config_t my_cache_image_config = {H5AC__CURR_CACHE_IMAGE_CONFIG_VERSION, true, false,
                                                        -1};
+
+    /* Run regression tests before libver loop */
+    reg_errors += test_uint64_prop_encdec();
+    reg_errors += test_long_filter_name_encdec();
+    reg_errors += test_driver_by_name_value_refcount();
+    reg_errors += test_layout_cmp_and_64bit_enc();
+    if (reg_errors)
+        goto error;
 
     /* Loop through all the combinations of low/high version bounds */
     for (low = H5F_LIBVER_EARLIEST; low < H5F_LIBVER_NBOUNDS; low++) {
