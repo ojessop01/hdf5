@@ -1111,6 +1111,11 @@ H5D__virtual_copy_layout(H5O_layout_t *layout)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTCOPY, FAIL, "unable to copy spatial tree");
         virt->tree = new_tree;
 
+        /* Remap leaf record pointers from orig_list to the newly copied virt->list */
+        if (H5RT_remap_records(virt->tree, orig_list, virt->list, sizeof(H5O_storage_virtual_ent_t),
+                               virt->list_nused) < 0)
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTCOPY, FAIL, "unable to remap spatial tree records");
+
         /* Copy not_in_tree_list (pointer array) */
         if (virt->not_in_tree_nused > 0) {
             assert(orig_not_in_tree_list);
@@ -2289,7 +2294,7 @@ H5D__virtual_set_extent_unlim(const H5D_t *dset)
 
                     /* Clip space to virtual extent */
                     if (H5S_hyper_clip_unlim(storage->list[i].source_dset.clipped_virtual_select,
-                                             new_dims[storage->list[i].unlim_dim_source]))
+                                             new_dims[storage->list[i].unlim_dim_virtual]))
                         HGOTO_ERROR(H5E_DATASET, H5E_CANTCLIP, FAIL, "failed to clip unlimited selection");
 
                     /* Get size that source selection will be clipped to to
@@ -3464,7 +3469,7 @@ H5D__virtual_read(H5D_io_info_t H5_ATTR_NDEBUG_UNUSED *io_info, H5D_dset_io_info
         int rank = 0;
 
         /* Get the rank of the dataset */
-        if ((rank = H5S_GET_EXTENT_NDIMS(dset_info->dset->shared->space)) < 0 || rank >= H5S_MAX_RANK)
+        if ((rank = H5S_GET_EXTENT_NDIMS(dset_info->dset->shared->space)) < 0 || rank > H5S_MAX_RANK)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTGET, FAIL, "unable to get dataset rank");
 
         if (rank == 0)
@@ -3633,7 +3638,7 @@ H5D__virtual_write_one_src(H5D_dset_io_info_t *dset_info, H5O_storage_virtual_sr
             source_dinfo.mem_space  = source_dset->projected_mem_space;
             source_dinfo.file_space = projected_src_space;
             source_dinfo.buf.cvp    = dset_info->buf.cvp;
-            source_dinfo.mem_type   = dset_info->type_info.dst_type;
+            source_dinfo.mem_type   = dset_info->type_info.src_type;
 
             /* Read in the point (with the custom VL memory allocator) */
             if (H5D__write(1, &source_dinfo) < 0)
@@ -3714,7 +3719,7 @@ H5D__virtual_write(H5D_io_info_t H5_ATTR_NDEBUG_UNUSED *io_info, H5D_dset_io_inf
         int rank = 0;
 
         /* Get the rank of the dataset */
-        if ((rank = H5S_GET_EXTENT_NDIMS(dset_info->dset->shared->space)) < 0 || rank >= H5S_MAX_RANK)
+        if ((rank = H5S_GET_EXTENT_NDIMS(dset_info->dset->shared->space)) < 0 || rank > H5S_MAX_RANK)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTGET, FAIL, "unable to get dataset rank");
 
         if (rank == 0)
@@ -4101,7 +4106,8 @@ H5D__mappings_to_leaves(H5O_storage_virtual_ent_t *mappings, size_t num_mappings
     for (size_t i = 0; i < num_mappings; i++) {
         curr_mapping = &mappings[i];
 
-        if (!(H5D_RTREE_SHOULD_INSERT(curr_mapping))) {
+        if (!(H5D_RTREE_SHOULD_INSERT(curr_mapping)) ||
+            0 == H5S_GET_SELECT_NPOINTS(curr_mapping->source_dset.virtual_select)) {
             /* Add to not_in_tree list, growing if needed */
             if (H5D__virtual_not_in_tree_add(&not_in_tree, &curr_not_tree_count, &not_in_tree_capacity,
                                              curr_mapping) < 0)

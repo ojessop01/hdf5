@@ -48,4 +48,6 @@ H5_DLL herr_t  H5RT_search(H5RT_t *rtree, hsize_t min[], hsize_t max[], H5RT_res
 H5_DLL herr_t  H5RT_free_results(H5RT_result_set_t *results);
 H5_DLL herr_t  H5RT_free(H5RT_t *rtree);
 H5_DLL H5RT_t *H5RT_copy(const H5RT_t *rtree);
+H5_DLL herr_t  H5RT_remap_records(H5RT_t *rtree, const void *old_base, void *new_base, size_t elem_size,
+                                  size_t count);
 #endif /* H5RTprivate_H */
