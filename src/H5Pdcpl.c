@@ -37,6 +37,7 @@
 #include "H5MMprivate.h" /* Memory management                        */
 #include "H5Oprivate.h"  /* Object headers                           */
 #include "H5Ppkg.h"      /* Property lists                           */
+#include "H5RTprivate.h" /* R-trees                                  */
 #include "H5Sprivate.h"  /* Dataspaces                               */
 #include "H5Tprivate.h"  /* Datatypes                                */
 #include "H5VMprivate.h" /* Vectors and arrays                       */
@@ -2201,6 +2202,19 @@ H5Pset_virtual(hid_t dcpl_id, hid_t vspace_id, const char *src_file_name, const 
          * and hash handles in the hash tables */
         HASH_ADJUST_PTRS(hh_source_file, virtual_layout.storage.u.virt.source_file_hash_table, buf_diff);
         HASH_ADJUST_PTRS(hh_source_dset, virtual_layout.storage.u.virt.source_dset_hash_table, buf_diff);
+
+        /* Invalidate cached spatial R-tree and not_in_tree_list whose record pointers reference the old list */
+        if (virtual_layout.storage.u.virt.tree) {
+            if (H5RT_free(virtual_layout.storage.u.virt.tree) < 0)
+                HGOTO_ERROR(H5E_PLIST, H5E_CANTFREE, FAIL, "unable to free virtual dataset spatial tree");
+            virtual_layout.storage.u.virt.tree = NULL;
+        }
+        if (virtual_layout.storage.u.virt.not_in_tree_list) {
+            virtual_layout.storage.u.virt.not_in_tree_list =
+                (H5O_storage_virtual_ent_t **)H5MM_xfree(virtual_layout.storage.u.virt.not_in_tree_list);
+            virtual_layout.storage.u.virt.not_in_tree_nused  = 0;
+            virtual_layout.storage.u.virt.not_in_tree_nalloc = 0;
+        }
     } /* end if */
 
     /* Check if we need to (re)build the hash tables */

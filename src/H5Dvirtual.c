@@ -1111,6 +1111,11 @@ H5D__virtual_copy_layout(H5O_layout_t *layout)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTCOPY, FAIL, "unable to copy spatial tree");
         virt->tree = new_tree;
 
+        /* Remap leaf record pointers from orig_list to the newly copied virt->list */
+        if (H5RT_remap_records(virt->tree, orig_list, virt->list, sizeof(H5O_storage_virtual_ent_t),
+                               virt->list_nused) < 0)
+            HGOTO_ERROR(H5E_DATASET, H5E_CANTCOPY, FAIL, "unable to remap spatial tree records");
+
         /* Copy not_in_tree_list (pointer array) */
         if (virt->not_in_tree_nused > 0) {
             assert(orig_not_in_tree_list);

@@ -873,3 +873,40 @@ done:
 
     FUNC_LEAVE_NOAPI(ret_value);
 } /* end H5RT_copy() */
+
+/*-------------------------------------------------------------------------
+ * Function:    H5RT_remap_records
+ *
+ * Purpose:     Remap leaf record pointers in an R-tree from an old array
+ *              base to a newly copied array base.
+ *
+ * Return:      Non-negative on success / Negative on failure
+ *-------------------------------------------------------------------------
+ */
+herr_t
+H5RT_remap_records(H5RT_t *rtree, const void *old_base, void *new_base, size_t elem_size, size_t count)
+{
+    herr_t ret_value = SUCCEED;
+
+    FUNC_ENTER_NOAPI(FAIL);
+
+    if (!rtree || !old_base || !new_base || 0 == elem_size)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "invalid arguments to H5RT_remap_records");
+
+    for (size_t i = 0; i < rtree->nleaves; i++) {
+        ptrdiff_t byte_off = (const char *)rtree->leaves[i].record - (const char *)old_base;
+        size_t    idx;
+
+        if (byte_off < 0 || ((size_t)byte_off % elem_size) != 0)
+            HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "R-tree leaf record pointer out of bounds");
+
+        idx = (size_t)byte_off / elem_size;
+        if (idx >= count)
+            HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "R-tree leaf record index out of bounds");
+
+        rtree->leaves[i].record = (void *)((char *)new_base + (idx * elem_size));
+    }
+
+done:
+    FUNC_LEAVE_NOAPI(ret_value);
+} /* end H5RT_remap_records() */
