@@ -2203,7 +2203,8 @@ H5Pset_virtual(hid_t dcpl_id, hid_t vspace_id, const char *src_file_name, const 
         HASH_ADJUST_PTRS(hh_source_file, virtual_layout.storage.u.virt.source_file_hash_table, buf_diff);
         HASH_ADJUST_PTRS(hh_source_dset, virtual_layout.storage.u.virt.source_dset_hash_table, buf_diff);
 
-        /* Invalidate cached spatial R-tree and not_in_tree_list whose record pointers reference the old list */
+        /* Invalidate cached spatial R-tree and not_in_tree_list whose record pointers reference the old list
+         */
         if (virtual_layout.storage.u.virt.tree) {
             if (H5RT_free(virtual_layout.storage.u.virt.tree) < 0)
                 HGOTO_ERROR(H5E_PLIST, H5E_CANTFREE, FAIL, "unable to free virtual dataset spatial tree");

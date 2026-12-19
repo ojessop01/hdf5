@@ -13384,8 +13384,7 @@ test_vds_write_type_conversion(hid_t fapl)
         d_src = f_src = H5I_INVALID_HID;
 
         if ((f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
-            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
-            H5Pset_virtual(dcpl, sp, src_fn, "src", sp) < 0 ||
+            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_virtual(dcpl, sp, src_fn, "src", sp) < 0 ||
             (d_vds = H5Dcreate2(f_vds, "vds", H5T_IEEE_F32LE, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
             TEST_ERROR;
         if (H5Dwrite(d_vds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, wbuf) < 0)
@@ -13420,8 +13419,7 @@ test_vds_write_type_conversion(hid_t fapl)
         d_src = f_src = H5I_INVALID_HID;
 
         if ((f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
-            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 ||
-            H5Pset_virtual(dcpl, sp, src_fn, "src", sp) < 0 ||
+            (dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0 || H5Pset_virtual(dcpl, sp, src_fn, "src", sp) < 0 ||
             (d_vds = H5Dcreate2(f_vds, "vds", H5T_IEEE_F64LE, sp, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
             TEST_ERROR;
         if (NULL == (sbuf = (short *)malloc(4 * sizeof(short))))
@@ -13551,11 +13549,9 @@ test_vds_unlim_dim_clip(hid_t fapl)
         TEST_ERROR;
     d_vds = dcpl_v = sp_v = sp_map = f_vds = H5I_INVALID_HID;
 
-    if ((f_vds = H5Fopen(vds_fn, H5F_ACC_RDONLY, fapl)) < 0 ||
-        (dapl = H5Pcreate(H5P_DATASET_ACCESS)) < 0 ||
-        H5Pset_virtual_view(dapl, H5D_VDS_FIRST_MISSING) < 0 ||
-        (d_vds = H5Dopen2(f_vds, "vds", dapl)) < 0 || (sp_cur = H5Dget_space(d_vds)) < 0 ||
-        H5Sget_simple_extent_dims(sp_cur, cur_dims, NULL) < 0)
+    if ((f_vds = H5Fopen(vds_fn, H5F_ACC_RDONLY, fapl)) < 0 || (dapl = H5Pcreate(H5P_DATASET_ACCESS)) < 0 ||
+        H5Pset_virtual_view(dapl, H5D_VDS_FIRST_MISSING) < 0 || (d_vds = H5Dopen2(f_vds, "vds", dapl)) < 0 ||
+        (sp_cur = H5Dget_space(d_vds)) < 0 || H5Sget_simple_extent_dims(sp_cur, cur_dims, NULL) < 0)
         TEST_ERROR;
     if (cur_dims[0] != 10 || cur_dims[1] != 2)
         TEST_ERROR;
@@ -13654,8 +13650,7 @@ test_vds_rtree_max_rank_and_none(hid_t fapl)
                 H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
                 TEST_ERROR;
         }
-        if (H5Sselect_all(sp_v) < 0 ||
-            (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        if (H5Sselect_all(sp_v) < 0 || (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
             (d_vds = H5Dcreate2(f_vds, "vds32", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
             TEST_ERROR;
         memset(rbuf, 0, sizeof(rbuf));
@@ -13687,8 +13682,7 @@ test_vds_rtree_max_rank_and_none(hid_t fapl)
                 H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
                 TEST_ERROR;
         }
-        if (H5Sselect_all(sp_v) < 0 ||
-            (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        if (H5Sselect_all(sp_v) < 0 || (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
             (d_vds = H5Dcreate2(f_vds, "vds_none", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
             TEST_ERROR;
         memset(rbuf, 0, sizeof(rbuf));
@@ -13778,8 +13772,7 @@ test_vds_rtree_layout_copy_uaf(hid_t fapl)
             H5Pset_virtual(dcpl, sp_v, src_fn, "src", sp_s) < 0)
             TEST_ERROR;
     }
-    if (H5Sselect_all(sp_v) < 0 ||
-        (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+    if (H5Sselect_all(sp_v) < 0 || (f_vds = H5Fcreate(vds_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
         (vds1 = H5Dcreate2(f_vds, "vds1", H5T_NATIVE_INT, sp_v, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
         TEST_ERROR;
     if (H5Pclose(dcpl) < 0 || H5Dclose(vds1) < 0)
