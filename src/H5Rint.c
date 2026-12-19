@@ -35,7 +35,7 @@
 /* Local Macros */
 /****************/
 
-#define H5R_MAX_STRING_LEN (1 << 16) /* Max encoded string length    */
+#define H5R_MAX_STRING_LEN ((1 << 16) - 1) /* Max encoded 16-bit string length */
 
 /* Encode macro */
 #define H5R_ENCODE(func, val, buf, buf_size, actual, m)                                                      \
@@ -277,8 +277,8 @@ H5R__create_attr(const H5O_token_t *obj_token, size_t token_size, const char *at
 
     /* Make sure that attribute name is not longer than supported encode size */
     if (strlen(attr_name) > H5R_MAX_STRING_LEN)
-        HGOTO_ERROR(H5E_REFERENCE, H5E_ARGS, FAIL, "attribute name too long (%d > %d)",
-                    (int)strlen(attr_name), H5R_MAX_STRING_LEN);
+        HGOTO_ERROR(H5E_REFERENCE, H5E_BADVALUE, FAIL, "attribute name too long (%zu > %d)",
+                    strlen(attr_name), H5R_MAX_STRING_LEN);
 
     /* Create new reference */
     ref->info.obj.filename = NULL;
@@ -1274,7 +1274,7 @@ H5R__encode_string(const char *string, unsigned char *buf, size_t *nalloc)
     /* Get the amount of space required to serialize the string */
     string_len = strlen(string);
     if (string_len > H5R_MAX_STRING_LEN)
-        HGOTO_ERROR(H5E_REFERENCE, H5E_ARGS, FAIL, "string too long");
+        HGOTO_ERROR(H5E_REFERENCE, H5E_BADVALUE, FAIL, "string too long");
 
     /* Compute buffer size, allow for the attribute name length and object address */
     buf_size = string_len + sizeof(uint16_t);
