@@ -252,6 +252,28 @@ H5F__efc_open(bool try, H5F_efc_t *efc, H5F_t **_file, const char *name, unsigne
             HGOTO_ERROR(H5E_FILE, H5E_CANTCREATE, FAIL, "can't create skip list");
     } /* end else */
 
+    /* If we found the file, verify access intent matches (RDONLY vs RDWR) */
+    if (ent) {
+        if ((flags & H5F_ACC_RDWR) != (ent->file->shared->flags & H5F_ACC_RDWR)) {
+            if (0 == ent->nopen) {
+                /* Evict idle entry with mismatched access intent and reopen below */
+                if (H5F__efc_remove_ent(efc, ent) < 0)
+                    HGOTO_ERROR(H5E_FILE, H5E_CANTREMOVE, FAIL,
+                                "can't remove entry from external file cache");
+                ent = H5FL_FREE(H5F_efc_ent_t, ent);
+            }
+            else {
+                /* Entry is actively open with incompatible intent; open uncached */
+                ent = NULL;
+                if (H5F__efc_open_file(try, _file, name, flags, fcpl_id, fapl_id) < 0)
+                    HGOTO_ERROR(H5E_FILE, H5E_CANTOPENFILE, FAIL, "can't try opening file");
+                if (NULL == *_file)
+                    assert(try);
+                HGOTO_DONE(SUCCEED);
+            }
+        }
+    }
+
     /* If we found the file update the LRU list and return the cached file,
      * otherwise open the file and cache it */
     if (ent) {
