@@ -85,8 +85,10 @@ H5ES__list_append(H5ES_event_list_t *el, H5ES_event_t *ev)
     ev->next = NULL;
 
     /* Append event onto the event list */
-    if (NULL == el->tail)
+    if (NULL == el->tail) {
+        ev->prev = NULL;
         el->head = el->tail = ev;
+    }
     else {
         ev->prev       = el->tail;
         el->tail->next = ev;
@@ -191,12 +193,12 @@ H5ES__list_remove(H5ES_event_list_t *el, const H5ES_event_t *ev)
     /* Stitch event out of list */
     if (ev == el->head)
         el->head = ev->next;
+    if (ev == el->tail)
+        el->tail = ev->prev;
     if (NULL != ev->next)
         ev->next->prev = ev->prev;
     if (NULL != ev->prev)
         ev->prev->next = ev->next;
-    if (NULL == el->head)
-        el->tail = NULL;
 
     /* Decrement the # of events in list */
     el->count--;

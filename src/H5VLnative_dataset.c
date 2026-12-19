@@ -139,6 +139,8 @@ H5VL__native_dataset_io_setup(size_t count, void *obj[], hid_t mem_type_id[], hi
             /* Get a pointer to the file space in the property list */
             if (H5P_peek(plist, H5D_XFER_DSET_IO_SEL_NAME, &space) < 0)
                 HGOTO_ERROR(H5E_DATASET, H5E_CANTGET, FAIL, "error getting dataset I/O selection");
+            if (NULL == space)
+                HGOTO_ERROR(H5E_DATASET, H5E_BADVALUE, FAIL, "no dataset I/O selection set in DXPL");
 
             /* Use dataspace for dataset */
             dinfo[i].file_space = dinfo[i].dset->shared->space;
@@ -350,15 +352,15 @@ herr_t
 H5VL__native_dataset_read(size_t count, void *obj[], hid_t mem_type_id[], hid_t mem_space_id[],
                           hid_t file_space_id[], hid_t dxpl_id, void *buf[], void H5_ATTR_UNUSED **req)
 {
-    H5D_dset_io_info_t  dinfo_local;
-    H5D_dset_io_info_t *dinfo     = &dinfo_local;
-    herr_t              ret_value = SUCCEED; /* Return value */
+    H5D_dset_io_info_t  dinfo_local = {0};
+    H5D_dset_io_info_t *dinfo       = &dinfo_local;
+    herr_t              ret_value   = SUCCEED; /* Return value */
 
     FUNC_ENTER_PACKAGE
 
-    /* Allocate dataset info array if necessary */
+    /* Allocate dataset info array if necessary (zero-initialized for cleanup safety) */
     if (count > 1)
-        if (NULL == (dinfo = (H5D_dset_io_info_t *)H5MM_malloc(count * sizeof(H5D_dset_io_info_t))))
+        if (NULL == (dinfo = (H5D_dset_io_info_t *)H5MM_calloc(count * sizeof(H5D_dset_io_info_t))))
             HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "couldn't allocate dset info array buffer");
 
     /* Get file & memory dataspaces */
@@ -397,15 +399,15 @@ herr_t
 H5VL__native_dataset_write(size_t count, void *obj[], hid_t mem_type_id[], hid_t mem_space_id[],
                            hid_t file_space_id[], hid_t dxpl_id, const void *buf[], void H5_ATTR_UNUSED **req)
 {
-    H5D_dset_io_info_t  dinfo_local;
-    H5D_dset_io_info_t *dinfo     = &dinfo_local;
-    herr_t              ret_value = SUCCEED; /* Return value */
+    H5D_dset_io_info_t  dinfo_local = {0};
+    H5D_dset_io_info_t *dinfo       = &dinfo_local;
+    herr_t              ret_value   = SUCCEED; /* Return value */
 
     FUNC_ENTER_PACKAGE
 
-    /* Allocate dataset info array if necessary */
+    /* Allocate dataset info array if necessary (zero-initialized for cleanup safety) */
     if (count > 1)
-        if (NULL == (dinfo = (H5D_dset_io_info_t *)H5MM_malloc(count * sizeof(H5D_dset_io_info_t))))
+        if (NULL == (dinfo = (H5D_dset_io_info_t *)H5MM_calloc(count * sizeof(H5D_dset_io_info_t))))
             HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "couldn't allocate dset info array buffer");
 
     /* Get file & memory dataspaces */

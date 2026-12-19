@@ -776,14 +776,22 @@ H5F__open_api_common(const char *filename, unsigned flags, hid_t fapl_id, void *
     if (H5CX_set_vol_connector_prop(&connector_prop) < 0)
         HGOTO_ERROR(H5E_FILE, H5E_CANTSET, H5I_INVALID_HID, "can't set VOL connector info in API context");
 
-    /* Open the file through the VOL layer */
-    if (NULL == (new_file = H5VL_file_open(connector_prop.connector, filename, flags, fapl_id,
-                                           H5P_DATASET_XFER_DEFAULT, token_ptr)))
-        HGOTO_ERROR(H5E_FILE, H5E_CANTOPENFILE, H5I_INVALID_HID, "unable to open file");
+    /* Open the file through the VOL layer (may swap in a fallback plugin connector) */
+    {
+        H5VL_connector_t *orig_connector = connector_prop.connector;
 
-    /* Get an ID for the file */
-    if ((ret_value = H5VL_register(H5I_FILE, new_file, connector_prop.connector, true)) < 0)
-        HGOTO_ERROR(H5E_FILE, H5E_CANTREGISTER, H5I_INVALID_HID, "unable to register file handle");
+        if (NULL == (new_file = H5VL_file_open(&connector_prop.connector, filename, flags, fapl_id,
+                                               H5P_DATASET_XFER_DEFAULT, token_ptr)))
+            HGOTO_ERROR(H5E_FILE, H5E_CANTOPENFILE, H5I_INVALID_HID, "unable to open file");
+
+        /* Get an ID for the file */
+        ret_value = H5VL_register(H5I_FILE, new_file, connector_prop.connector, true);
+        if (connector_prop.connector != orig_connector && H5VL_conn_dec_rc(connector_prop.connector) < 0)
+            HDONE_ERROR(H5E_FILE, H5E_CANTCLOSEOBJ, H5I_INVALID_HID,
+                        "unable to release fallback VOL connector");
+        if (ret_value < 0)
+            HGOTO_ERROR(H5E_FILE, H5E_CANTREGISTER, H5I_INVALID_HID, "unable to register file handle");
+    }
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)

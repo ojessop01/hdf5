@@ -655,14 +655,17 @@ H5VL_pass_through_str_to_info(const char *str, void **_info)
     under_vol_id         = H5VLregister_connector_by_value((H5VL_class_value_t)under_vol_value, H5P_DEFAULT);
     under_vol_info_start = strchr(str, '{');
     under_vol_info_end   = strrchr(str, '}');
-    assert(under_vol_info_end > under_vol_info_start);
+    if (NULL == under_vol_info_start || NULL == under_vol_info_end ||
+        under_vol_info_end <= under_vol_info_start)
+        return -1;
     if (under_vol_info_end != (under_vol_info_start + 1)) {
-        char *under_vol_info_str;
+        size_t info_len = (size_t)((under_vol_info_end - under_vol_info_start) - 1);
+        char  *under_vol_info_str;
 
-        under_vol_info_str = (char *)malloc((size_t)(under_vol_info_end - under_vol_info_start));
-        memcpy(under_vol_info_str, under_vol_info_start + 1,
-               (size_t)((under_vol_info_end - under_vol_info_start) - 1));
-        *(under_vol_info_str + (under_vol_info_end - under_vol_info_start)) = '\0';
+        if (NULL == (under_vol_info_str = (char *)malloc(info_len + 1)))
+            return -1;
+        memcpy(under_vol_info_str, under_vol_info_start + 1, info_len);
+        under_vol_info_str[info_len] = '\0';
 
         H5VLconnector_str_to_info(under_vol_info_str, under_vol_id, &under_vol_info);
 
@@ -2653,9 +2656,7 @@ H5VL_pass_through_request_wait(void *obj, uint64_t timeout, H5VL_request_status_
 
     ret_value = H5VLrequest_wait(o->under_object, o->under_vol_id, timeout, status);
 
-    if (ret_value >= 0 && *status != H5VL_REQUEST_STATUS_IN_PROGRESS)
-        H5VL_pass_through_free_obj(o);
-
+    /* Do not free wrapper 'o' here; H5ES still queries request_specific and calls request_free */
     return ret_value;
 } /* end H5VL_pass_through_request_wait() */
 
@@ -2714,9 +2715,7 @@ H5VL_pass_through_request_cancel(void *obj, H5VL_request_status_t *status)
 
     ret_value = H5VLrequest_cancel(o->under_object, o->under_vol_id, status);
 
-    if (ret_value >= 0)
-        H5VL_pass_through_free_obj(o);
-
+    /* Do not free wrapper 'o' here; H5ES still calls request_free */
     return ret_value;
 } /* end H5VL_pass_through_request_cancel() */
 

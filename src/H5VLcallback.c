@@ -52,6 +52,7 @@
 typedef struct H5VL_file_open_find_connector_t {
     const char         *filename;
     const H5VL_class_t *cls;
+    H5VL_connector_t   *connector;
     hid_t               fapl_id;
 } H5VL_file_open_find_connector_t;
 
@@ -560,8 +561,8 @@ H5VLcmp_connector_info(int *cmp, hid_t connector_id, const void *info1, const vo
         HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not a VOL connector ID");
 
     /* Compare the two VOL connector info objects */
-    if (cmp)
-        H5VL_cmp_connector_info(connector, cmp, info1, info2);
+    if (cmp && H5VL_cmp_connector_info(connector, cmp, info1, info2) < 0)
+        HGOTO_ERROR(H5E_VOL, H5E_CANTCOMPARE, FAIL, "can't compare VOL connector info");
 
 done:
     FUNC_LEAVE_API(ret_value)
@@ -3788,11 +3789,13 @@ H5VL__file_open_find_connector_cb(H5PL_type_t H5_ATTR_UNUSED plugin_type,
 
     if (status >= 0 && is_accessible) {
         /* If the file was accessible with the current VOL connector, return
-         * the FAPL with that VOL connector set on it.
+         * the FAPL and connector so the caller registers the opened file with
+         * the matching VOL connector.
          */
-        udata->fapl_id = fapl_id;
-        udata->cls     = cls;
-        ret_value      = H5_ITER_STOP;
+        udata->fapl_id   = fapl_id;
+        udata->cls       = cls;
+        udata->connector = connector;
+        ret_value        = H5_ITER_STOP;
     }
 
 done:
@@ -3821,12 +3824,19 @@ done:
  *-------------------------------------------------------------------------
  */
 void *
-H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hid_t fapl_id, hid_t dxpl_id,
-               void **req)
+H5VL_file_open(H5VL_connector_t **connector_ptr, const char *name, unsigned flags, hid_t fapl_id,
+               hid_t dxpl_id, void **req)
 {
-    void *ret_value = NULL; /* Return value */
+    H5VL_connector_t *connector; /* Initial VOL connector */
+    hid_t             plugin_fapl_id   = H5I_INVALID_HID;
+    H5VL_connector_t *plugin_connector = NULL;
+    void             *ret_value        = NULL; /* Return value */
 
     FUNC_ENTER_NOAPI(NULL)
+
+    assert(connector_ptr);
+    assert(*connector_ptr);
+    connector = *connector_ptr;
 
     /* Call the corresponding internal VOL routine */
     if (NULL == (ret_value = H5VL__file_open(connector->cls, name, flags, fapl_id, dxpl_id, req))) {
@@ -3843,9 +3853,10 @@ H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hi
             H5VL_file_open_find_connector_t find_connector_ud;
             herr_t                          iter_ret;
 
-            find_connector_ud.filename = name;
-            find_connector_ud.cls      = NULL;
-            find_connector_ud.fapl_id  = fapl_id;
+            find_connector_ud.filename  = name;
+            find_connector_ud.cls       = NULL;
+            find_connector_ud.connector = NULL;
+            find_connector_ud.fapl_id   = fapl_id;
 
             iter_ret = H5PL_iterate(H5PL_ITER_TYPE_VOL, H5VL__file_open_find_connector_cb,
                                     (void *)&find_connector_ud);
@@ -3853,14 +3864,21 @@ H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hi
                 HGOTO_ERROR(H5E_VOL, H5E_BADITER, NULL,
                             "failed to iterate over available VOL connector plugins");
             else if (iter_ret) {
+                plugin_fapl_id   = find_connector_ud.fapl_id;
+                plugin_connector = find_connector_ud.connector;
+
                 /* If one of the available VOL connector plugins is
                  * able to open the file, open the file with it.
                  */
-                if (NULL == (ret_value = H5VL__file_open(find_connector_ud.cls, name, flags,
-                                                         find_connector_ud.fapl_id, dxpl_id, req)))
+                if (NULL == (ret_value = H5VL__file_open(find_connector_ud.cls, name, flags, plugin_fapl_id,
+                                                         dxpl_id, req)))
                     HGOTO_ERROR(H5E_VOL, H5E_CANTOPENOBJ, NULL,
                                 "can't open file '%s' with VOL connector '%s'", name,
                                 find_connector_ud.cls->name);
+
+                /* Hand off the discovered plugin connector to the caller */
+                *connector_ptr   = plugin_connector;
+                plugin_connector = NULL;
             }
             else
                 /* Otherwise, if no VOL connectors are available, throw
@@ -3873,6 +3891,11 @@ H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hi
     } /* end if */
 
 done:
+    if (plugin_fapl_id >= 0 && H5I_dec_app_ref(plugin_fapl_id) < 0)
+        HDONE_ERROR(H5E_PLIST, H5E_CANTCLOSEOBJ, NULL, "can't close temporary plugin fapl");
+    if (plugin_connector && H5VL_conn_dec_rc(plugin_connector) < 0)
+        HDONE_ERROR(H5E_ID, H5E_CANTCLOSEOBJ, NULL, "can't close temporary VOL connector");
+
     FUNC_LEAVE_NOAPI(ret_value)
 } /* end H5VL_file_open() */
 

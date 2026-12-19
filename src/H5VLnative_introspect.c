@@ -117,6 +117,7 @@ H5VL__native_introspect_opt_query(void H5_ATTR_UNUSED *obj, H5VL_subclass_t subc
                 case H5VL_NATIVE_DATASET_GET_NUM_CHUNKS:
                 case H5VL_NATIVE_DATASET_GET_CHUNK_INFO_BY_IDX:
                 case H5VL_NATIVE_DATASET_GET_CHUNK_INFO_BY_COORD:
+                case H5VL_NATIVE_DATASET_CHUNK_ITER:
                 case H5VL_NATIVE_DATASET_GET_VLEN_BUF_SIZE:
                 case H5VL_NATIVE_DATASET_GET_OFFSET:
                     *flags |= H5VL_OPT_QUERY_QUERY_METADATA;

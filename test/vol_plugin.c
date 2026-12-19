@@ -326,6 +326,58 @@ error:
 } /* end test_getters() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_plugin_fallback_file_open
+ *
+ * Purpose:     Verify that H5Fopen() falling back to a VOL plugin in
+ *              HDF5_PLUGIN_PATH registers the opened file under the
+ *              discovered plugin connector rather than H5VL_NATIVE (VL-1).
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_plugin_fallback_file_open(void)
+{
+    const char *fname = "null_vol_fallback_test.bin";
+    FILE       *fp    = NULL;
+    hid_t       fid   = H5I_INVALID_HID;
+    char        cname[64];
+
+    TESTING("VOL plugin fallback H5Fopen registers file under plugin connector");
+
+    if (NULL == (fp = fopen(fname, "wb")))
+        TEST_ERROR;
+    if (fwrite("PLUGIN_CONTAINER", 1, 16, fp) != 16) {
+        fclose(fp);
+        TEST_ERROR;
+    }
+    fclose(fp);
+
+    if ((fid = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    memset(cname, 0, sizeof(cname));
+    if (H5VLget_connector_name(fid, cname, sizeof(cname)) < 0)
+        TEST_ERROR;
+    if (strcmp(cname, NULL_VOL_CONNECTOR_NAME) != 0)
+        FAIL_PUTS_ERROR("file opened via plugin fallback was not registered with plugin connector");
+
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+    HDremove(fname);
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Fclose(fid);
+    }
+    H5E_END_TRY
+    HDremove(fname);
+    return FAIL;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests VOL connector plugin operations
@@ -347,6 +399,7 @@ main(void)
     nerrors += test_registration_by_value() < 0 ? 1 : 0;
     nerrors += test_multiple_registration() < 0 ? 1 : 0;
     nerrors += test_getters() < 0 ? 1 : 0;
+    nerrors += test_plugin_fallback_file_open() < 0 ? 1 : 0;
 
     if (nerrors) {
         printf("***** %d VOL connector plugin TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
