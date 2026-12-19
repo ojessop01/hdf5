@@ -4897,6 +4897,274 @@ error:
     return -1;
 } /* end test_integration_create_simple() */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_onion_64bit_header_decode()
+ *
+ * Purpose:     Verify that H5FD__onion_header_decode decodes 64-bit
+ *              origin_eof, history_addr, and history_size without 32-bit
+ *              truncation (FD-6a).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_onion_64bit_header_decode(void)
+{
+    H5FD_onion_header_t hdr_in;
+    H5FD_onion_header_t hdr_out;
+    unsigned char       buf[H5FD_ONION_ENCODED_SIZE_HEADER];
+    uint32_t            sum = 0;
+
+    TESTING("onion header decode preserves 64-bit fields >= 4 GiB");
+
+    memset(&hdr_in, 0, sizeof(hdr_in));
+    memset(&hdr_out, 0, sizeof(hdr_out));
+    hdr_in.version      = H5FD_ONION_HEADER_VERSION_CURR;
+    hdr_in.flags        = 0;
+    hdr_in.page_size    = 512;
+    hdr_in.origin_eof   = ((uint64_t)1 << 32) + 512U;
+    hdr_in.history_addr = ((uint64_t)2 << 32) + 1024U;
+    hdr_in.history_size = ((uint64_t)1 << 32) + 128U;
+    hdr_out.version     = H5FD_ONION_HEADER_VERSION_CURR;
+
+    if (H5FD__onion_header_encode(&hdr_in, buf, &sum) != H5FD_ONION_ENCODED_SIZE_HEADER)
+        TEST_ERROR;
+    if (H5FD__onion_header_decode(buf, &hdr_out) != H5FD_ONION_ENCODED_SIZE_HEADER)
+        TEST_ERROR;
+    if (hdr_out.origin_eof != hdr_in.origin_eof || hdr_out.history_addr != hdr_in.history_addr ||
+        hdr_out.history_size != hdr_in.history_size)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_onion_resize_bucket_collision()
+ *
+ * Purpose:     Verify that H5FD__onion_revision_index_resize links
+ *              colliding entries into new_table[key] rather than
+ *              new_table[i] (FD-6b).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_onion_resize_bucket_collision(void)
+{
+    const char             *basename = "onion_reg_resize.h5";
+    struct onion_filepaths *paths    = NULL;
+    hid_t                   f0       = H5I_INVALID_HID;
+    hid_t                   fapl     = H5I_INVALID_HID;
+    hid_t                   bfapl    = H5I_INVALID_HID;
+    H5FD_t                 *file     = NULL;
+    H5FD_onion_fapl_info_t  info;
+    unsigned char           wbuf[64], rbuf[64];
+
+    TESTING("onion revision index resize preserves colliding bucket entries");
+
+    if (NULL == (paths = onion_filepaths_init(basename)))
+        TEST_ERROR;
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+
+    if ((f0 = H5Fcreate(paths->canon, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0 || H5Fclose(f0) < 0)
+        TEST_ERROR;
+    f0 = H5I_INVALID_HID;
+
+    if ((bfapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || (fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    memset(&info, 0, sizeof(info));
+    info.version         = H5FD_ONION_FAPL_INFO_VERSION_CURR;
+    info.backing_fapl_id = bfapl;
+    info.page_size       = 64;
+    info.store_target    = H5FD_ONION_STORE_TARGET_ONION;
+    info.revision_num    = H5FD_ONION_FAPL_INFO_REVISION_ID_LATEST;
+    strcpy(info.comment, "resize_reg");
+    if (H5Pset_fapl_onion(fapl, &info) < 0)
+        TEST_ERROR;
+
+    if (NULL == (file = H5FDopen(paths->canon, H5F_ACC_RDWR, fapl, HADDR_UNDEF)))
+        TEST_ERROR;
+    if (H5FDset_eoa(file, H5FD_MEM_DRAW, (haddr_t)(4096U * 64U)) < 0)
+        TEST_ERROR;
+
+    memset(wbuf, 0xAA, sizeof(wbuf));
+    if (H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)(1025U * 64U), sizeof(wbuf), wbuf) < 0)
+        TEST_ERROR;
+    memset(wbuf, 0xBB, sizeof(wbuf));
+    if (H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)(3073U * 64U), sizeof(wbuf), wbuf) < 0)
+        TEST_ERROR;
+
+    memset(wbuf, 0x55, sizeof(wbuf));
+    for (unsigned p = 0; p < 900; p++) {
+        if (p == 1)
+            continue;
+        if (H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)p * 64U, sizeof(wbuf), wbuf) < 0)
+            TEST_ERROR;
+    }
+
+    memset(rbuf, 0xFF, sizeof(rbuf));
+    if (H5FDread(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)(1025U * 64U), sizeof(rbuf), rbuf) < 0 ||
+        rbuf[0] != 0xAA)
+        TEST_ERROR;
+    memset(rbuf, 0xFF, sizeof(rbuf));
+    if (H5FDread(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)(3073U * 64U), sizeof(rbuf), rbuf) < 0 ||
+        rbuf[0] != 0xBB)
+        TEST_ERROR;
+
+    if (H5FDclose(file) < 0 || H5Pclose(fapl) < 0 || H5Pclose(bfapl) < 0)
+        TEST_ERROR;
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+    onion_filepaths_destroy(paths);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        if (file)
+            H5FDclose(file);
+        H5Fclose(f0);
+        H5Pclose(fapl);
+        H5Pclose(bfapl);
+    }
+    H5E_END_TRY
+    if (paths) {
+        HDremove(paths->canon);
+        HDremove(paths->onion);
+        HDremove(paths->recovery);
+        onion_filepaths_destroy(paths);
+    }
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_onion_rev0_rw_open_read()
+ *
+ * Purpose:     Verify Onion VFD open copies file->fa before translating
+ *              backing_fapl_id (H5P_DEFAULT) and reads live writes when
+ *              revision_num == 0 (FD-6d).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_onion_rev0_rw_open_read(void)
+{
+    const char             *basename = "onion_reg_rev0_rw.h5";
+    struct onion_filepaths *paths    = NULL;
+    hid_t                   f0       = H5I_INVALID_HID;
+    hid_t                   fid      = H5I_INVALID_HID;
+    hid_t                   bfapl    = H5I_INVALID_HID;
+    hid_t                   fapl     = H5I_INVALID_HID;
+    hid_t                   sid      = H5I_INVALID_HID;
+    hid_t                   did      = H5I_INVALID_HID;
+    hsize_t                 dims[1]  = {4};
+    int                     w[4]     = {11, 22, 33, 44};
+    int                     r[4]     = {0, 0, 0, 0};
+    H5FD_onion_fapl_info_t  info;
+
+    TESTING("onion RDWR open with H5P_DEFAULT backing_fapl and revision_num == 0");
+
+    if (NULL == (paths = onion_filepaths_init(basename)))
+        TEST_ERROR;
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+
+    if ((f0 = H5Fcreate(paths->canon, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0 || H5Fclose(f0) < 0)
+        TEST_ERROR;
+    f0 = H5I_INVALID_HID;
+
+    /* Part 1: Explicit backing FAPL with revision_num == 0 must read back live writes */
+    if ((bfapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    memset(&info, 0, sizeof(info));
+    info.version         = H5FD_ONION_FAPL_INFO_VERSION_CURR;
+    info.backing_fapl_id = bfapl;
+    info.page_size       = 512;
+    info.store_target    = H5FD_ONION_STORE_TARGET_ONION;
+    info.revision_num    = 0;
+    strcpy(info.comment, "rev0_rw_bfapl");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_onion(fapl, &info) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl)) < 0 || (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, w) < 0 ||
+        H5Fflush(fid, H5F_SCOPE_LOCAL) < 0 ||
+        H5Dread(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, r) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 4; i++)
+        if (r[i] != w[i])
+            TEST_ERROR;
+    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0 || H5Pclose(bfapl) < 0)
+        TEST_ERROR;
+    did = sid = fid = fapl = bfapl = H5I_INVALID_HID;
+
+    /* Part 2: H5P_DEFAULT backing FAPL in RDWR open must translate cleanly in open_rw too */
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+    if ((f0 = H5Fcreate(paths->canon, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0 || H5Fclose(f0) < 0)
+        TEST_ERROR;
+    f0 = H5I_INVALID_HID;
+
+    memset(&info, 0, sizeof(info));
+    info.version         = H5FD_ONION_FAPL_INFO_VERSION_CURR;
+    info.backing_fapl_id = H5P_DEFAULT;
+    info.page_size       = 512;
+    info.store_target    = H5FD_ONION_STORE_TARGET_ONION;
+    info.revision_num    = 0;
+    strcpy(info.comment, "rev0_rw_default");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_onion(fapl, &info) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl)) < 0 || (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    memset(r, 0, sizeof(r));
+    if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, w) < 0 ||
+        H5Fflush(fid, H5F_SCOPE_LOCAL) < 0 ||
+        H5Dread(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, r) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 4; i++)
+        if (r[i] != w[i])
+            TEST_ERROR;
+
+    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+    onion_filepaths_destroy(paths);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Fclose(f0);
+        H5Pclose(fapl);
+        H5Pclose(bfapl);
+    }
+    H5E_END_TRY
+    if (paths) {
+        HDremove(paths->canon);
+        HDremove(paths->onion);
+        HDremove(paths->recovery);
+        onion_filepaths_destroy(paths);
+    }
+    return -1;
+}
+
 /*-----------------------------------------------------------------------------
  *
  * Function:     main()
@@ -4952,6 +5220,9 @@ main(void)
     nerrors -= test_integration_ctl();
     nerrors -= test_integration_reference();
     nerrors -= test_integration_create_by_name();
+    nerrors -= test_onion_64bit_header_decode();
+    nerrors -= test_onion_resize_bucket_collision();
+    nerrors -= test_onion_rev0_rw_open_read();
 
     if (nerrors > 0) {
         printf("***** %d Onion TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");

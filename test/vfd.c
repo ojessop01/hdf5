@@ -5867,6 +5867,206 @@ error:
 } /* end test_selection_io() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_family_default_config_and_get_handle_oob()
+ *
+ * Purpose:     Regression tests for H5FDfamily.c:
+ *              - FD-3: default_config without "%d" must save formatted
+ *                file->name so member 1 does not overwrite bare filename
+ *              - FD-2: H5FD__family_get_handle rejects offset == memb_size * nmembs
+ *-------------------------------------------------------------------------
+ */
+static int
+test_family_default_config_and_get_handle_oob(void)
+{
+    const char *bare  = "vfd_fam_def_reg.h5";
+    const char *m0    = "vfd_fam_def_reg-000000.h5";
+    const char *m1    = "vfd_fam_def_reg-000001.h5";
+    const char *pat   = "vfd_fam_oob_reg_%d.h5";
+    const char *pat0  = "vfd_fam_oob_reg_0.h5";
+    hid_t       fapl  = H5I_INVALID_HID;
+    hid_t       gfapl = H5I_INVALID_HID;
+    hid_t       fid   = H5I_INVALID_HID;
+    H5FD_t     *lf    = NULL;
+    FILE       *fp    = NULL;
+    void       *hdl   = NULL;
+    herr_t      ret;
+
+    TESTING("Family VFD default_config member naming and get_handle bounds check");
+
+    HDremove(bare);
+    HDremove(m0);
+    HDremove(m1);
+    HDremove(pat0);
+
+    /* FD-3: default family config with bare filename */
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_driver(fapl, H5FD_FAMILY, NULL) < 0)
+        TEST_ERROR;
+    if (NULL == (lf = H5FDopen(bare, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl, HADDR_UNDEF)))
+        TEST_ERROR;
+    if (H5FDset_eoa(lf, H5FD_MEM_DRAW, (haddr_t)2147483648ULL + (haddr_t)4096U) < 0)
+        TEST_ERROR;
+    if (H5FDclose(lf) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    lf   = NULL;
+    fapl = H5I_INVALID_HID;
+
+    if (NULL != (fp = fopen(bare, "rb"))) {
+        fclose(fp);
+        TEST_ERROR;
+    }
+    if (NULL == (fp = fopen(m1, "rb")))
+        TEST_ERROR;
+    fclose(fp);
+    HDremove(bare);
+    HDremove(m0);
+    HDremove(m1);
+
+    /* FD-2: H5Fget_vfd_handle with offset == memb_size * nmembs must fail cleanly */
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_family(fapl, (hsize_t)4096, H5P_DEFAULT) < 0 ||
+        (fid = H5Fcreate(pat, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((gfapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_family_offset(gfapl, (hsize_t)4096) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        ret = H5Fget_vfd_handle(fid, gfapl, &hdl);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    if (H5Pclose(gfapl) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    HDremove(pat0);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        if (lf)
+            H5FDclose(lf);
+        H5Pclose(gfapl);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    HDremove(bare);
+    HDremove(m0);
+    HDremove(m1);
+    HDremove(pat0);
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_splitter_ignore_wo_null()
+ *
+ * Purpose:     Verify Splitter VFD does not dereference NULL wo_file when
+ *              ignore_wo_errs is true and the W/O channel failed to open (FD-4).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_splitter_ignore_wo_null(void)
+{
+    const char                 *rw_fn   = "vfd_splitter_ignore_wo_reg.h5";
+    H5FD_splitter_vfd_config_t *cfg     = NULL;
+    hid_t                       fapl    = H5I_INVALID_HID;
+    hid_t                       fid     = H5I_INVALID_HID;
+    hid_t                       sid     = H5I_INVALID_HID;
+    hid_t                       did     = H5I_INVALID_HID;
+    hsize_t                     dims[1] = {4};
+    int                         w[4]    = {1, 2, 3, 4};
+
+    TESTING("Splitter VFD with ignore_wo_errs=true handles NULL wo_file safely");
+
+    HDremove(rw_fn);
+    if (NULL == (cfg = (H5FD_splitter_vfd_config_t *)calloc(1, sizeof(*cfg))))
+        TEST_ERROR;
+    cfg->magic          = H5FD_SPLITTER_MAGIC;
+    cfg->version        = H5FD_CURR_SPLITTER_VFD_CONFIG_VERSION;
+    cfg->rw_fapl_id     = H5P_DEFAULT;
+    cfg->wo_fapl_id     = H5P_DEFAULT;
+    cfg->ignore_wo_errs = true;
+    strcpy(cfg->wo_path, "/nonexistent_dir_vfd_reg_test/wo.h5");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_splitter(fapl, cfg) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(rw_fn, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0 ||
+        (sid = H5Screate_simple(1, dims, NULL)) < 0 ||
+        (did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0 ||
+        H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, w) < 0 ||
+        H5Fflush(fid, H5F_SCOPE_LOCAL) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0 || H5Sclose(sid) < 0 || H5Fclose(fid) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    free(cfg);
+    HDremove(rw_fn);
+    PASSED();
+    return 0;
+
+error:
+    free(cfg);
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    HDremove(rw_fn);
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_core_write_tracking_zero_size()
+ *
+ * Purpose:     Verify Core VFD write tracking handles size == 0 cleanly
+ *              without underflowing end = addr + size - 1 (FD-7).
+ *-------------------------------------------------------------------------
+ */
+static int
+test_core_write_tracking_zero_size(void)
+{
+    const char *fn    = "vfd_core_zero_write_reg.h5";
+    hid_t       fapl  = H5I_INVALID_HID;
+    H5FD_t     *lf    = NULL;
+    char        dummy = 0;
+
+    TESTING("Core VFD write tracking handles zero-byte writes safely");
+
+    HDremove(fn);
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0 || H5Pset_fapl_core(fapl, (size_t)4096, true) < 0 ||
+        H5Pset_core_write_tracking(fapl, true, (size_t)4096) < 0)
+        TEST_ERROR;
+    if (NULL == (lf = H5FDopen(fn, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl, HADDR_UNDEF)))
+        TEST_ERROR;
+    if (H5FDset_eoa(lf, H5FD_MEM_DRAW, (haddr_t)4096) < 0 ||
+        H5FDwrite(lf, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)100, (size_t)0, &dummy) < 0 ||
+        H5FDwrite(lf, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, (size_t)0, &dummy) < 0)
+        TEST_ERROR;
+    if (H5FDclose(lf) < 0 || H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    HDremove(fn);
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        if (lf)
+            H5FDclose(lf);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    HDremove(fn);
+    return -1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests the basic features of Virtual File Drivers
@@ -5917,6 +6117,9 @@ main(void)
     nerrors += test_selection_io("sec2") < 0 ? 1 : 0;
     nerrors += test_selection_io("stdio") < 0 ? 1 : 0;
     nerrors += test_ctl() < 0 ? 1 : 0;
+    nerrors += test_family_default_config_and_get_handle_oob() < 0 ? 1 : 0;
+    nerrors += test_splitter_ignore_wo_null() < 0 ? 1 : 0;
+    nerrors += test_core_write_tracking_zero_size() < 0 ? 1 : 0;
 
     if (nerrors) {
         printf("***** %d Virtual File Driver TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
