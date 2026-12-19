@@ -721,12 +721,17 @@ H5O__attr_update_shared(H5F_t *f, H5O_t *oh, H5A_t *attr, H5O_shared_t *update_s
     if (H5O_msg_reset_share(H5O_ATTR_ID, attr) < 0)
         HGOTO_ERROR(H5E_OHDR, H5E_CANTINIT, FAIL, "unable to reset attribute sharing");
 
-    /* Store new version of message as a SOHM */
-    /* (should always work, since we're not changing the size of the attribute) */
-    if ((shared_mesg = H5SM_try_share(f, oh, 0, H5O_ATTR_ID, attr, NULL)) == 0)
-        HGOTO_ERROR(H5E_ATTR, H5E_BADMESG, FAIL, "attribute changed sharing status");
-    else if (shared_mesg < 0)
-        HGOTO_ERROR(H5E_ATTR, H5E_BADMESG, FAIL, "can't share attribute");
+    /* Store new version of message as a SOHM in heap (pass NULL for open_oh so
+     * a unique renamed/updated shared attribute stays in SOHM heap rather than
+     * expanding inline into the 10-byte shared OHDR slot). */
+    if ((shared_mesg = H5SM_try_share(f, NULL, 0, H5O_ATTR_ID, attr, NULL)) <= 0) {
+        /* Restore previous sharing state so attr remains consistent on failure */
+        (void)H5O_set_shared(&(attr->sh_loc), &sh_mesg);
+        if (shared_mesg == 0)
+            HGOTO_ERROR(H5E_ATTR, H5E_BADMESG, FAIL, "attribute changed sharing status");
+        else
+            HGOTO_ERROR(H5E_ATTR, H5E_BADMESG, FAIL, "can't share attribute");
+    }
 
     /* Retrieve shared message storage ref count for new shared attribute */
     if (H5SM_get_refcount(f, H5O_ATTR_ID, &attr->sh_loc, &attr_rc) < 0)
@@ -980,38 +985,63 @@ H5O__attr_rename_mod_cb(H5O_t *oh, H5O_mesg_t *mesg /*in,out*/, unsigned H5_ATTR
 
     /* Find correct attribute message to rename */
     if (strcmp(((H5A_t *)mesg->native)->shared->name, udata->old_name) == 0) {
-        unsigned old_version = ((H5A_t *)mesg->native)->shared->version; /* Old version of the attribute */
+        uint8_t  old_version = ((H5A_t *)mesg->native)->shared->version; /* Old version of the attribute */
+        char    *old_name    = ((H5A_t *)mesg->native)->shared->name;    /* Preserve old name until commit */
+        char    *new_name_dup = NULL;
 
-        /* Protect chunk */
-        if (NULL == (chk_proxy = H5O__chunk_protect(udata->f, oh, mesg->chunkno)))
-            HGOTO_ERROR(H5E_ATTR, H5E_CANTPROTECT, H5_ITER_ERROR, "unable to load object header chunk");
+        if (strlen(udata->new_name) + 1 > UINT16_MAX)
+            HGOTO_ERROR(H5E_ATTR, H5E_BADVALUE, H5_ITER_ERROR,
+                        "attribute name length exceeds maximum representable 16-bit size");
+        if (NULL == (new_name_dup = H5MM_xstrdup(udata->new_name)))
+            HGOTO_ERROR(H5E_ATTR, H5E_CANTALLOC, H5_ITER_ERROR, "can't duplicate new attribute name");
 
         /* Change the name for the attribute */
-        H5MM_xfree(((H5A_t *)mesg->native)->shared->name);
-        ((H5A_t *)mesg->native)->shared->name = H5MM_xstrdup(udata->new_name);
+        ((H5A_t *)mesg->native)->shared->name = new_name_dup;
 
         /* Recompute the version to encode the attribute with */
-        if (H5A__set_version(udata->f, ((H5A_t *)mesg->native)) < 0)
+        if (H5A__set_version(udata->f, ((H5A_t *)mesg->native)) < 0) {
+            ((H5A_t *)mesg->native)->shared->name    = old_name;
+            ((H5A_t *)mesg->native)->shared->version = old_version;
+            H5MM_xfree(new_name_dup);
             HGOTO_ERROR(H5E_ATTR, H5E_CANTSET, H5_ITER_ERROR, "unable to update attribute version");
-
-        /* Mark the message as modified */
-        mesg->dirty = true;
-        chk_dirtied = true;
-
-        /* Release chunk */
-        if (H5O__chunk_unprotect(udata->f, chk_proxy, chk_dirtied) < 0)
-            HGOTO_ERROR(H5E_ATTR, H5E_CANTUNPROTECT, H5_ITER_ERROR,
-                        "unable to unprotect object header chunk");
-        chk_proxy = NULL;
+        }
 
         /* Check for shared message */
         if (mesg->flags & H5O_MSG_FLAG_SHARED) {
-            /* Update the shared attribute in the SOHM storage */
-            if (H5O__attr_update_shared(udata->f, oh, (H5A_t *)mesg->native, NULL) < 0)
+            /* Update the shared attribute in SOHM storage BEFORE dirtying the OHDR chunk */
+            if (H5O__attr_update_shared(udata->f, oh, (H5A_t *)mesg->native, NULL) < 0) {
+                /* Restore old name/version so the OHDR message remains valid and clean */
+                ((H5A_t *)mesg->native)->shared->name    = old_name;
+                ((H5A_t *)mesg->native)->shared->version = old_version;
+                H5MM_xfree(new_name_dup);
                 HGOTO_ERROR(H5E_ATTR, H5E_CANTUPDATE, H5_ITER_ERROR,
                             "unable to update attribute in shared storage");
+            }
+            H5MM_xfree(old_name);
+
+            /* Protect chunk, mark dirty, and unprotect */
+            if (NULL == (chk_proxy = H5O__chunk_protect(udata->f, oh, mesg->chunkno)))
+                HGOTO_ERROR(H5E_ATTR, H5E_CANTPROTECT, H5_ITER_ERROR, "unable to load object header chunk");
+            mesg->dirty = true;
+            chk_dirtied = true;
+            if (H5O__chunk_unprotect(udata->f, chk_proxy, chk_dirtied) < 0)
+                HGOTO_ERROR(H5E_ATTR, H5E_CANTUNPROTECT, H5_ITER_ERROR,
+                            "unable to unprotect object header chunk");
+            chk_proxy = NULL;
         } /* end if */
         else {
+            H5MM_xfree(old_name);
+
+            /* Protect chunk, mark dirty, and unprotect */
+            if (NULL == (chk_proxy = H5O__chunk_protect(udata->f, oh, mesg->chunkno)))
+                HGOTO_ERROR(H5E_ATTR, H5E_CANTPROTECT, H5_ITER_ERROR, "unable to load object header chunk");
+            mesg->dirty = true;
+            chk_dirtied = true;
+            if (H5O__chunk_unprotect(udata->f, chk_proxy, chk_dirtied) < 0)
+                HGOTO_ERROR(H5E_ATTR, H5E_CANTUNPROTECT, H5_ITER_ERROR,
+                            "unable to unprotect object header chunk");
+            chk_proxy = NULL;
+
             /* Sanity check */
             assert(H5O_msg_is_shared(H5O_ATTR_ID, (H5A_t *)mesg->native) == false);
 
