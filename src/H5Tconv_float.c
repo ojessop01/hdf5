@@ -487,9 +487,11 @@ H5T__conv_f_f_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
                         implied = 2;
                 }
             }
-            else if (H5T__bit_get_d(s, (mpos + (size_t)bitno) - 1, (size_t)1) && denormalized)
-                /* For either source or destination, denormalized value doesn't increment carry. */
-                H5T__bit_inc(s, mpos + (size_t)bitno - 1, 1 + msize - (size_t)bitno);
+            else if (H5T__bit_get_d(s, (mpos + (size_t)bitno) - 1, (size_t)1) && denormalized) {
+                carry = H5T__bit_inc(s, mpos + (size_t)bitno - 1, 1 + msize - (size_t)bitno);
+                if (carry)
+                    implied = 2;
+            }
         }
         else
             carry = false;
@@ -511,7 +513,7 @@ H5T__conv_f_f_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
         else {
             if (mrsh > 0) {
                 H5T__bit_set(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, mrsh, false);
-                H5T__bit_set_d(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, (size_t)2,
+                H5T__bit_set_d(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, MIN((size_t)2, mrsh),
                                (hsize_t)implied);
             }
             if (mrsh + msize >= dst_atomic.u.f.msize) {
@@ -525,7 +527,7 @@ H5T__conv_f_f_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
         }
 
         /* Write the exponent */
-        if (carry) {
+        if (carry && (!denormalized || mrsh <= 1)) {
             expo++;
             if (expo >= expo_max) {
                 /*
@@ -868,7 +870,7 @@ H5T__conv_f_i_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
     /* Allocate enough space for the buffer holding temporary converted value */
     src_base_size =
         (H5T_FLOAT == src_p->shared->type) ? src_p->shared->size : src_p->shared->parent->shared->size;
-    if (dst_atomic.prec / 8 > src_base_size)
+    if ((dst_atomic.prec + 7) / 8 > src_base_size)
         int_buf_size = (dst_atomic.prec + 7) / 8;
     else
         int_buf_size = src_base_size;
@@ -1006,7 +1008,7 @@ H5T__conv_f_i_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
                 }
                 else if (specval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
                     if (H5T_SGN_2 == dst_atomic.u.i.sign)
-                        H5T__bit_set(d, dst_atomic.prec - 1, (size_t)1, true);
+                        H5T__bit_set(d, dst_atomic.offset + dst_atomic.prec - 1, (size_t)1, true);
                 }
             }
             else if (except_ret == H5T_CONV_HANDLED) {

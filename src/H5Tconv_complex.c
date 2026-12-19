@@ -40,9 +40,9 @@
 
 static herr_t H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t *conv_ctx,
                                      size_t nelmts, size_t buf_stride, void *buf);
-static herr_t H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8_t *d,
-                                     const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev,
-                                     bool *exception_handled);
+static herr_t H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s_elem, uint8_t *d_elem,
+                                     size_t s_part_off, size_t d_part_off, const H5T_conv_ctx_t *conv_ctx,
+                                     uint8_t *src_rev, bool *exception_handled);
 
 /*-------------------------------------------------------------------------
  * Function:    H5T__conv_complex
@@ -82,7 +82,7 @@ H5T__conv_complex(const H5T_t *src_p, const H5T_t *dst_p, H5T_cdata_t *cdata, co
                 HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL,
                             "unsupported byte order for source datatype");
             if (H5T_ORDER_LE != dst_atomic.order && H5T_ORDER_BE != dst_atomic.order &&
-                H5T_ORDER_VAX != src_atomic.order)
+                H5T_ORDER_VAX != dst_atomic.order)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL,
                             "unsupported byte order for destination datatype");
             if (dst_p->shared->size > 2 * TEMP_FLOAT_CONV_BUFFER_SIZE)
@@ -321,48 +321,38 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
 
             if (except_ret == H5T_CONV_UNHANDLED) {
                 if (realval_type == H5T_CONV_FLOAT_SPECVAL_POSINF ||
-                    realval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF ||
-                    imagval_type == H5T_CONV_FLOAT_SPECVAL_POSINF ||
-                    imagval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
+                    realval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
                     H5T__bit_copy(d, dst_atomic.u.f.sign, s, src_atomic.u.f.sign, (size_t)1);
+                    H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
+                    H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
+                    /* If the destination has no implied mantissa bit, we'll need to set
+                     * the 1st bit of mantissa to 1. The Intel-Linux "long double" is
+                     * this case. */
+                    if (H5T_NORM_NONE == dst_atomic.u.f.norm)
+                        H5T__bit_set(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - 1, (size_t)1, true);
+                }
+                else if (realval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
+                    /* There are many NaN values, so we just set all bits of the significand. */
+                    H5T__bit_copy(d, dst_atomic.u.f.sign, s, src_atomic.u.f.sign, (size_t)1);
+                    H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
+                    H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
+                }
+
+                if (imagval_type == H5T_CONV_FLOAT_SPECVAL_POSINF ||
+                    imagval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
                     H5T__bit_copy(d + dst_part_size, dst_atomic.u.f.sign, s + src_part_size,
                                   src_atomic.u.f.sign, (size_t)1);
-
-                    if (realval_type == H5T_CONV_FLOAT_SPECVAL_POSINF ||
-                        realval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
-                        H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
-                        H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
-                        /* If the destination has no implied mantissa bit, we'll need to set
-                         * the 1st bit of mantissa to 1. The Intel-Linux "long double" is
-                         * this case. */
-                        if (H5T_NORM_NONE == dst_atomic.u.f.norm)
-                            H5T__bit_set(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - 1, (size_t)1, true);
-                    }
-                    if (imagval_type == H5T_CONV_FLOAT_SPECVAL_POSINF ||
-                        imagval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
-                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
-                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
-                        /* If the destination has no implied mantissa bit, we'll need to set
-                         * the 1st bit of mantissa to 1. The Intel-Linux "long double" is
-                         * this case. */
-                        if (H5T_NORM_NONE == dst_atomic.u.f.norm)
-                            H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - 1,
-                                         (size_t)1, true);
-                    }
+                    H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
+                    H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
+                    if (H5T_NORM_NONE == dst_atomic.u.f.norm)
+                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - 1,
+                                     (size_t)1, true);
                 }
-                else {
-                    /* There are many NaN values, so we just set all bits of the significand. */
-                    if (realval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
-                        H5T__bit_copy(d, dst_atomic.u.f.sign, s, src_atomic.u.f.sign, (size_t)1);
-                        H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
-                        H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
-                    }
-                    if (imagval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
-                        H5T__bit_copy(d + dst_part_size, dst_atomic.u.f.sign, s + src_part_size,
-                                      src_atomic.u.f.sign, (size_t)1);
-                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
-                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
-                    }
+                else if (imagval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
+                    H5T__bit_copy(d + dst_part_size, dst_atomic.u.f.sign, s + src_part_size,
+                                  src_atomic.u.f.sign, (size_t)1);
+                    H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
+                    H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
                 }
             }
             else if (except_ret == H5T_CONV_HANDLED) {
@@ -372,8 +362,6 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
             }
             else if (except_ret == H5T_CONV_ABORT)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "can't handle conversion exception");
-
-            goto padding;
         }
 
         if (real_zero) {
@@ -381,10 +369,10 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
             H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, false);
             H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
         }
-        else {
+        else if (realval_type == H5T_CONV_FLOAT_SPECVAL_REGULAR) {
             bool exception_handled = false;
 
-            if (H5T__conv_complex_part(src_p, dst_p, s, d, conv_ctx, src_rev, &exception_handled) < 0)
+            if (H5T__conv_complex_part(src_p, dst_p, s, d, 0, 0, conv_ctx, src_rev, &exception_handled) < 0)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "can't convert real part of complex number");
 
             /* If an exception was handled, go to the next element */
@@ -400,10 +388,10 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
             H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, false);
             H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
         }
-        else {
+        else if (imagval_type == H5T_CONV_FLOAT_SPECVAL_REGULAR) {
             bool exception_handled = false;
 
-            if (H5T__conv_complex_part(src_p, dst_p, s + src_part_size, d + dst_part_size, conv_ctx, src_rev,
+            if (H5T__conv_complex_part(src_p, dst_p, s, d, src_part_size, dst_part_size, conv_ctx, src_rev,
                                        &exception_handled) < 0)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL,
                             "can't convert imaginary part of complex number");
@@ -505,9 +493,12 @@ done:
  *-------------------------------------------------------------------------
  */
 static herr_t
-H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8_t *d,
-                       const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev, bool *exception_handled)
+H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s_elem, uint8_t *d_elem,
+                       size_t s_part_off, size_t d_part_off, const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev,
+                       bool *exception_handled)
 {
+    uint8_t       *s          = s_elem + s_part_off;
+    uint8_t       *d          = d_elem + d_part_off;
     H5T_conv_ret_t except_ret = H5T_CONV_UNHANDLED; /* return of conversion exception callback function */
     H5T_atomic_t   src_atomic;                      /* source datatype atomic info                      */
     H5T_atomic_t   dst_atomic;                      /* destination datatype atomic info                 */
@@ -626,14 +617,14 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
          */
         if (conv_ctx->u.conv.cb_struct.func) { /* If user's exception handler is present, use it */
             /* Reverse source buffer order first */
-            H5T__reverse_order(src_rev, s, src_p);
+            H5T__reverse_order(src_rev, s_elem, src_p);
 
             /* Prepare & restore library for user callback */
             H5_BEFORE_USER_CB(FAIL)
                 {
                     except_ret = (conv_ctx->u.conv.cb_struct.func)(
                         H5T_CONV_EXCEPT_RANGE_HI, conv_ctx->u.conv.src_type_id, conv_ctx->u.conv.dst_type_id,
-                        src_rev, d, conv_ctx->u.conv.cb_struct.user_data);
+                        src_rev, d_elem, conv_ctx->u.conv.cb_struct.user_data);
                 }
             H5_AFTER_USER_CB(FAIL)
         }
@@ -675,9 +666,11 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
                     implied = 2;
             }
         }
-        else if (H5T__bit_get_d(s, (mpos + (size_t)mant_msb) - 1, (size_t)1) && denormalized)
-            /* For either source or destination, denormalized value doesn't increment carry. */
-            H5T__bit_inc(s, mpos + (size_t)mant_msb - 1, 1 + msize - (size_t)mant_msb);
+        else if (H5T__bit_get_d(s, (mpos + (size_t)mant_msb) - 1, (size_t)1) && denormalized) {
+            carry = H5T__bit_inc(s, mpos + (size_t)mant_msb - 1, 1 + msize - (size_t)mant_msb);
+            if (carry)
+                implied = 2;
+        }
     }
     else
         carry = false;
@@ -697,7 +690,8 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
     else {
         if (mrsh > 0) {
             H5T__bit_set(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, mrsh, false);
-            H5T__bit_set_d(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, (size_t)2, (hsize_t)implied);
+            H5T__bit_set_d(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, MIN((size_t)2, mrsh),
+                           (hsize_t)implied);
         }
         if (mrsh + msize >= dst_atomic.u.f.msize) {
             H5T__bit_copy(d, dst_atomic.u.f.mpos, s, (mpos + msize + mrsh - dst_atomic.u.f.msize),
@@ -710,7 +704,7 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
     }
 
     /* Write the exponent */
-    if (carry) {
+    if (carry && (!denormalized || mrsh <= 1)) {
         expo++;
         if (expo >= expo_max) {
             /*
@@ -723,14 +717,15 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
              */
             if (conv_ctx->u.conv.cb_struct.func) { /* If user's exception handler is present, use it */
                 /* Reverse source buffer order first */
-                H5T__reverse_order(src_rev, s, src_p);
+                H5T__reverse_order(src_rev, s_elem, src_p);
 
                 /* Prepare & restore library for user callback */
                 H5_BEFORE_USER_CB(FAIL)
                     {
                         except_ret = (conv_ctx->u.conv.cb_struct.func)(
                             H5T_CONV_EXCEPT_RANGE_HI, conv_ctx->u.conv.src_type_id,
-                            conv_ctx->u.conv.dst_type_id, src_rev, d, conv_ctx->u.conv.cb_struct.user_data);
+                            conv_ctx->u.conv.dst_type_id, src_rev, d_elem,
+                            conv_ctx->u.conv.cb_struct.user_data);
                     }
                 H5_AFTER_USER_CB(FAIL)
             }
