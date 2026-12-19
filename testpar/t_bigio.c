@@ -1780,6 +1780,183 @@ coll_chunktest(const char *filename, int chunk_factor, int select_factor, int ap
         free(data_origin1);
 }
 
+/*-------------------------------------------------------------------------
+ * Function:    test_mpio_large_span_and_offset_fixes()
+ *
+ * Purpose:     Regression tests for H5S__obtain_datatype large-datatype
+ *              displacements (S-8) and H5S__mpio_{point,span_hyper}_type
+ *              selection offset handling (S-9).
+ *-------------------------------------------------------------------------
+ */
+static void
+test_mpio_large_span_and_offset_fixes(void)
+{
+    const char *fn_large = "t_bigio_large_span_reg.h5";
+    const char *fn_off   = "t_bigio_sel_offset_reg.h5";
+    hid_t       fapl     = H5I_INVALID_HID;
+    hid_t       dxpl     = H5I_INVALID_HID;
+    hid_t       fid      = H5I_INVALID_HID;
+    hsize_t     saved_bigio;
+
+    if (MAIN_PROCESS)
+        printf("Testing MPIO large span datatypes and selection offsets...\n");
+
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY_G((fapl >= 0), "H5Pcreate fapl");
+    VRFY_G((H5Pset_fapl_mpio(fapl, MPI_COMM_WORLD, MPI_INFO_NULL) >= 0), "H5Pset_fapl_mpio");
+    dxpl = H5Pcreate(H5P_DATASET_XFER);
+    VRFY_G((dxpl >= 0), "H5Pcreate dxpl");
+    VRFY_G((H5Pset_dxpl_mpio(dxpl, H5FD_MPIO_COLLECTIVE) >= 0), "H5Pset_dxpl_mpio");
+
+    /* Part 1: H5S__obtain_datatype large-datatype branch (S-8) */
+    saved_bigio = H5_mpi_set_bigio_count((hsize_t)2);
+    {
+        hsize_t dims[2] = {2, 12};
+        int     init[2][12];
+        hid_t   ds, did;
+
+        for (int r = 0; r < 2; r++)
+            for (int c = 0; c < 12; c++)
+                init[r][c] = r * 100 + c;
+
+        fid = H5Fcreate(fn_large, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+        VRFY_G((fid >= 0), "H5Fcreate large span");
+        ds = H5Screate_simple(2, dims, NULL);
+        VRFY_G((ds >= 0), "H5Screate_simple");
+        did = H5Dcreate2(fid, "d", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        VRFY_G((did >= 0), "H5Dcreate2");
+        VRFY_G((H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl, init) >= 0), "H5Dwrite");
+
+        /* Case 1a: outercount == 1 with non-zero disp[0] */
+        {
+            hsize_t s1[2] = {0, 4}, c1[2] = {1, 4}, s2[2] = {1, 0}, c2[2] = {1, 2}, mdims[1] = {6};
+            int     out[6] = {-1, -1, -1, -1, -1, -1};
+            hid_t   fsp    = H5Screate_simple(2, dims, NULL);
+            hid_t   msp    = H5Screate_simple(1, mdims, NULL);
+
+            VRFY_G((H5Sselect_hyperslab(fsp, H5S_SELECT_SET, s1, NULL, c1, NULL) >= 0), "select s1");
+            VRFY_G((H5Sselect_hyperslab(fsp, H5S_SELECT_OR, s2, NULL, c2, NULL) >= 0), "select s2");
+            VRFY_G((H5Dread(did, H5T_NATIVE_INT, msp, fsp, dxpl, out) >= 0), "H5Dread case 1a");
+            if (out[0] != 4 || out[1] != 5 || out[2] != 6 || out[3] != 7 || out[4] != 100 || out[5] != 101) {
+                if (MAIN_PROCESS)
+                    printf("FAILED: large-span case 1a got [%d,%d,%d,%d,%d,%d], expected [4,5,6,7,100,101]\n",
+                           out[0], out[1], out[2], out[3], out[4], out[5]);
+                nerrors++;
+            }
+            VRFY_G((H5Sclose(msp) >= 0), "H5Sclose");
+            VRFY_G((H5Sclose(fsp) >= 0), "H5Sclose");
+        }
+
+        /* Case 1b: outercount == 3 (u >= 2 must not re-shift accumulated datatype) */
+        {
+            hsize_t s1[2] = {0, 1}, c1[2] = {1, 1}, s2[2] = {0, 3}, c2[2] = {1, 1};
+            hsize_t s3[2] = {0, 8}, c3[2] = {1, 1}, s4[2] = {1, 0}, c4[2] = {1, 1}, mdims[1] = {4};
+            int     out[4] = {-1, -1, -1, -1};
+            hid_t   fsp    = H5Screate_simple(2, dims, NULL);
+            hid_t   msp    = H5Screate_simple(1, mdims, NULL);
+
+            VRFY_G((H5Sselect_hyperslab(fsp, H5S_SELECT_SET, s1, NULL, c1, NULL) >= 0), "select s1");
+            VRFY_G((H5Sselect_hyperslab(fsp, H5S_SELECT_OR, s2, NULL, c2, NULL) >= 0), "select s2");
+            VRFY_G((H5Sselect_hyperslab(fsp, H5S_SELECT_OR, s3, NULL, c3, NULL) >= 0), "select s3");
+            VRFY_G((H5Sselect_hyperslab(fsp, H5S_SELECT_OR, s4, NULL, c4, NULL) >= 0), "select s4");
+            VRFY_G((H5Dread(did, H5T_NATIVE_INT, msp, fsp, dxpl, out) >= 0), "H5Dread case 1b");
+            if (out[0] != 1 || out[1] != 3 || out[2] != 8 || out[3] != 100) {
+                if (MAIN_PROCESS)
+                    printf("FAILED: large-span case 1b got [%d,%d,%d,%d], expected [1,3,8,100]\n", out[0],
+                           out[1], out[2], out[3]);
+                nerrors++;
+            }
+            VRFY_G((H5Sclose(msp) >= 0), "H5Sclose");
+            VRFY_G((H5Sclose(fsp) >= 0), "H5Sclose");
+        }
+
+        VRFY_G((H5Dclose(did) >= 0), "H5Dclose");
+        VRFY_G((H5Sclose(ds) >= 0), "H5Sclose");
+        VRFY_G((H5Fclose(fid) >= 0), "H5Fclose");
+        fid = H5I_INVALID_HID;
+    }
+    H5_mpi_set_bigio_count(saved_bigio);
+
+    /* Part 2: Collective point and irregular hyperslab selection offsets (S-9) */
+    {
+        fid = H5Fcreate(fn_off, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+        VRFY_G((fid >= 0), "H5Fcreate sel offset");
+
+        /* Case 2a: Point selection with offset */
+        {
+            hsize_t  dims[1] = {16}, fpts[2] = {0, 1}, mdims[1] = {2};
+            hssize_t foff[1] = {(hssize_t)(4 + (mpi_rank_g % 4) * 2)};
+            int      init[16], out[2] = {-1, -1};
+            int      exp0 = 100 + (int)foff[0];
+            hid_t    ds   = H5Screate_simple(1, dims, NULL);
+            hid_t    did  = H5Dcreate2(fid, "d_pts", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            hid_t    fsp  = H5Screate_simple(1, dims, NULL);
+            hid_t    msp  = H5Screate_simple(1, mdims, NULL);
+
+            for (int i = 0; i < 16; i++)
+                init[i] = 100 + i;
+            VRFY_G((H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl, init) >= 0), "H5Dwrite pts");
+            VRFY_G((H5Sselect_elements(fsp, H5S_SELECT_SET, (size_t)2, fpts) >= 0), "H5Sselect_elements");
+            VRFY_G((H5Soffset_simple(fsp, foff) >= 0), "H5Soffset_simple");
+            VRFY_G((H5Dread(did, H5T_NATIVE_INT, msp, fsp, dxpl, out) >= 0), "H5Dread pts+off");
+            if (out[0] != exp0 || out[1] != exp0 + 1) {
+                if (MAIN_PROCESS)
+                    printf("FAILED: collective point+offset got [%d,%d], expected [%d,%d]\n", out[0], out[1],
+                           exp0, exp0 + 1);
+                nerrors++;
+            }
+            VRFY_G((H5Sclose(msp) >= 0), "H5Sclose");
+            VRFY_G((H5Sclose(fsp) >= 0), "H5Sclose");
+            VRFY_G((H5Dclose(did) >= 0), "H5Dclose");
+            VRFY_G((H5Sclose(ds) >= 0), "H5Sclose");
+        }
+
+        /* Case 2b: Irregular hyperslab mem_space with offset */
+        {
+            hsize_t  fdims[1] = {6}, mdims[2] = {4, 4};
+            hsize_t  s1[2] = {0, 0}, c1[2] = {1, 2}, s2[2] = {1, 0}, c2[2] = {1, 4};
+            hssize_t moff[2] = {2, 0};
+            int      src[6]  = {10, 20, 30, 40, 50, 60};
+            int      mem[4][4];
+            hid_t    ds  = H5Screate_simple(1, fdims, NULL);
+            hid_t    did = H5Dcreate2(fid, "d_irreg", H5T_NATIVE_INT, ds, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            hid_t    msp = H5Screate_simple(2, mdims, NULL);
+
+            memset(mem, 0, sizeof(mem));
+            VRFY_G((H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl, src) >= 0), "H5Dwrite irreg");
+            VRFY_G((H5Sselect_hyperslab(msp, H5S_SELECT_SET, s1, NULL, c1, NULL) >= 0), "select s1");
+            VRFY_G((H5Sselect_hyperslab(msp, H5S_SELECT_OR, s2, NULL, c2, NULL) >= 0), "select s2");
+            VRFY_G((H5Soffset_simple(msp, moff) >= 0), "H5Soffset_simple");
+            VRFY_G((H5Dread(did, H5T_NATIVE_INT, msp, ds, dxpl, mem) >= 0), "H5Dread irreg+off");
+            if (mem[0][0] != 0 || mem[2][0] != 10 || mem[3][3] != 60) {
+                if (MAIN_PROCESS)
+                    printf("FAILED: collective irreg mem+offset got mem[0][0]=%d mem[2][0]=%d mem[3][3]=%d\n",
+                           mem[0][0], mem[2][0], mem[3][3]);
+                nerrors++;
+            }
+            VRFY_G((H5Sclose(msp) >= 0), "H5Sclose");
+            VRFY_G((H5Dclose(did) >= 0), "H5Dclose");
+            VRFY_G((H5Sclose(ds) >= 0), "H5Sclose");
+        }
+
+        VRFY_G((H5Fclose(fid) >= 0), "H5Fclose");
+    }
+
+    MPI_Barrier(MPI_COMM_WORLD);
+    if (MAIN_PROCESS) {
+        H5E_BEGIN_TRY
+        {
+            H5Fdelete(fn_large, H5P_DEFAULT);
+            H5Fdelete(fn_off, H5P_DEFAULT);
+        }
+        H5E_END_TRY
+    }
+    MPI_Barrier(MPI_COMM_WORLD);
+
+    VRFY_G((H5Pclose(dxpl) >= 0), "H5Pclose dxpl");
+    VRFY_G((H5Pclose(fapl) >= 0), "H5Pclose fapl");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1872,6 +2049,9 @@ main(int argc, char **argv)
         MPI_Finalize();
         return 0;
     }
+
+    test_mpio_large_span_and_offset_fixes();
+    MPI_Barrier(MPI_COMM_WORLD);
 
     dataset_big_write();
     MPI_Barrier(MPI_COMM_WORLD);
