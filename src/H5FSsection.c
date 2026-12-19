@@ -72,7 +72,7 @@ static herr_t H5FS__sect_link_rest(H5FS_t *fspace, const H5FS_section_class_t *c
                                    unsigned flags);
 static herr_t H5FS__sect_link(H5FS_t *fspace, H5FS_section_info_t *sect, unsigned flags);
 static herr_t H5FS__sect_merge(H5FS_t *fspace, H5FS_section_info_t **sect, void *op_data);
-static htri_t H5FS__sect_find_node(H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node);
+static htri_t H5FS__sect_find_node(const H5F_t *f, H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node);
 static herr_t H5FS__sect_serialize_size(H5FS_t *fspace);
 
 /*********************/
@@ -1586,7 +1586,7 @@ done:
  *-------------------------------------------------------------------------
  */
 static htri_t
-H5FS__sect_find_node(H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node)
+H5FS__sect_find_node(const H5F_t *f, H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node)
 {
     H5FS_node_t *fspace_node;       /* Free list size node */
     unsigned     bin;               /* Bin to put the free space section in */
@@ -1595,10 +1595,12 @@ H5FS__sect_find_node(H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node
     H5SL_node_t                *curr_size_node = NULL;
     const H5FS_section_class_t *cls; /* Class of section */
     hsize_t                     alignment;
+    haddr_t                     base_addr = 0;
 
     FUNC_ENTER_PACKAGE
 
     /* Check arguments. */
+    assert(f);
     assert(fspace);
     assert(fspace->sinfo);
     assert(fspace->sinfo->bins);
@@ -1611,6 +1613,8 @@ H5FS__sect_find_node(H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node
     alignment = fspace->alignment;
     if (!((alignment > 1) && (request >= fspace->align_thres)))
         alignment = 0; /* no alignment */
+    else if (fspace->client == H5FS_CLIENT_FILE_ID && !H5F_PAGED_AGGR(f))
+        base_addr = H5F_BASE_ADDR(f);
 
     do {
         /* Check if there's any sections in this bin */
@@ -1671,7 +1675,7 @@ H5FS__sect_find_node(H5FS_t *fspace, hsize_t request, H5FS_section_info_t **node
                         assert(alignment);
                         assert(cls);
 
-                        if ((mis_align = curr_sect->addr % alignment))
+                        if ((mis_align = (curr_sect->addr + base_addr) % alignment))
                             frag_size = alignment - mis_align;
 
                         if ((curr_sect->size >= (request + frag_size)) && (cls->split)) {
@@ -1758,7 +1762,7 @@ H5FS_sect_find(H5F_t *f, H5FS_t *fspace, hsize_t request, H5FS_section_info_t **
         sinfo_valid = true;
 
         /* Look for node in bins */
-        if ((ret_value = H5FS__sect_find_node(fspace, request, node)) < 0)
+        if ((ret_value = H5FS__sect_find_node(f, fspace, request, node)) < 0)
             HGOTO_ERROR(H5E_FSPACE, H5E_CANTFREE, FAIL, "can't remove section from bins");
 
         /* Decrement # of sections on free list, if we found an object */
