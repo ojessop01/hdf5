@@ -14419,8 +14419,7 @@ test_conv_order_bitfield_and_pad(void)
             TEST_ERROR;
         if (H5Tset_precision(src, 16) < 0 || H5Tset_precision(dst, 16) < 0)
             TEST_ERROR;
-        if (H5Tset_pad(src, H5T_PAD_ZERO, H5T_PAD_ZERO) < 0 ||
-            H5Tset_pad(dst, H5T_PAD_ZERO, H5T_PAD_ONE) < 0)
+        if (H5Tset_pad(src, H5T_PAD_ZERO, H5T_PAD_ZERO) < 0 || H5Tset_pad(dst, H5T_PAD_ZERO, H5T_PAD_ONE) < 0)
             TEST_ERROR;
         if (H5Tconvert(src, dst, 1, buf, NULL, H5P_DEFAULT) < 0)
             TEST_ERROR;

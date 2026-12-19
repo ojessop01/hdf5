@@ -92,8 +92,7 @@ H5T__conv_array(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
              * we need to report whether we need a background buffer or not. */
             if (!cdata->priv || cdata->recalc) {
                 /* Allocate private data if not already allocated */
-                if (!cdata->priv &&
-                    NULL == (cdata->priv = calloc(1, sizeof(*priv))))
+                if (!cdata->priv && NULL == (cdata->priv = calloc(1, sizeof(*priv))))
                     HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, FAIL, "memory allocation failed");
                 priv = (H5T_conv_array_t *)cdata->priv;
 

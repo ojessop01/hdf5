@@ -42,15 +42,15 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
               void H5_ATTR_UNUSED *background)
 {
     uint8_t       *buf = (uint8_t *)_buf;
-    ssize_t        direction;       /*direction of traversal    */
-    size_t         elmtno;          /*element number        */
-    size_t         olap;            /*num overlapping elements    */
-    size_t         half_size;       /*1/2 of total size for swapping*/
-    uint8_t       *s, *sp, *d, *dp; /*source and dest traversal ptrs*/
-    uint8_t        dbuf[256] = {0}; /*temp destination buffer    */
+    ssize_t        direction;         /*direction of traversal    */
+    size_t         elmtno;            /*element number        */
+    size_t         olap;              /*num overlapping elements    */
+    size_t         half_size;         /*1/2 of total size for swapping*/
+    uint8_t       *s, *sp, *d, *dp;   /*source and dest traversal ptrs*/
+    uint8_t        dbuf[256]  = {0};  /*temp destination buffer    */
     uint8_t       *dbuf_alloc = NULL; /*heap temp dest buffer if >256B*/
     uint8_t       *dbuf_ptr   = dbuf; /*active temp dest buffer   */
-    size_t         msb_pad_offset;  /*offset for dest MSB padding    */
+    size_t         msb_pad_offset;    /*offset for dest MSB padding    */
     size_t         i;
     uint8_t       *src_rev = NULL;      /*order-reversed source buffer  */
     H5T_conv_ret_t except_ret;          /*return of callback function   */
