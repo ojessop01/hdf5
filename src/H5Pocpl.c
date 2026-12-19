@@ -1303,16 +1303,30 @@ H5P__ocrt_pipeline_enc(const void *value, void **_pp, size_t *size)
 
             /* encode filter name if it exists */
             if (NULL != pline->filter[u].name) {
-                /* encode true indicating that it exits */
-                *(*pp)++ = (uint8_t) true;
+                size_t name_len = strlen(pline->filter[u].name);
 
-                /* encode filter name */
-                H5MM_memcpy(*pp, (uint8_t *)(pline->filter[u].name), H5Z_COMMON_NAME_LEN);
-                *pp += H5Z_COMMON_NAME_LEN;
+                if (name_len < H5Z_COMMON_NAME_LEN) {
+                    /* encode 1 for legacy fixed-width NUL-padded short name */
+                    *(*pp)++ = (uint8_t)1;
+                    memset(*pp, 0, H5Z_COMMON_NAME_LEN);
+                    H5MM_memcpy(*pp, pline->filter[u].name, name_len);
+                    *pp += H5Z_COMMON_NAME_LEN;
+                } /* end if */
+                else {
+                    /* encode 2 for length-prefixed long name */
+                    *(*pp)++  = (uint8_t)2;
+                    enc_value = (uint64_t)name_len;
+                    enc_size  = H5VM_limit_enc_size(enc_value);
+                    assert(enc_size < 256);
+                    *(*pp)++ = (uint8_t)enc_size;
+                    UINT64ENCODE_VAR(*pp, enc_value, enc_size);
+                    H5MM_memcpy(*pp, pline->filter[u].name, name_len);
+                    *pp += name_len;
+                } /* end else */
             } /* end if */
             else
-                /* encode false indicating that it does not exist */
-                *(*pp)++ = (uint8_t) false;
+                /* encode 0 indicating that it does not exist */
+                *(*pp)++ = (uint8_t)0;
 
             /* encode cd_nelmts */
             enc_value = (uint64_t)pline->filter[u].cd_nelmts;
@@ -1332,8 +1346,14 @@ H5P__ocrt_pipeline_enc(const void *value, void **_pp, size_t *size)
     *size += (1 + H5VM_limit_enc_size((uint64_t)pline->nused));
     for (u = 0; u < pline->nused; u++) {
         *size += (sizeof(int32_t) + sizeof(unsigned) + 1);
-        if (NULL != pline->filter[u].name)
-            *size += H5Z_COMMON_NAME_LEN;
+        if (NULL != pline->filter[u].name) {
+            size_t name_len = strlen(pline->filter[u].name);
+
+            if (name_len < H5Z_COMMON_NAME_LEN)
+                *size += H5Z_COMMON_NAME_LEN;
+            else
+                *size += (1 + H5VM_limit_enc_size((uint64_t)name_len) + name_len);
+        } /* end if */
         *size += (1 + H5VM_limit_enc_size((uint64_t)pline->filter[u].cd_nelmts));
         *size += pline->filter[u].cd_nelmts * sizeof(unsigned);
     } /* end for */
@@ -1396,11 +1416,30 @@ H5P__ocrt_pipeline_dec(const void **_pp, void *_value)
 
         /* decode value indicating if the name is encoded */
         has_name = *(*pp)++;
-        if (has_name) {
-            /* decode name */
-            filter.name = H5MM_xstrdup((const char *)(*pp));
+        if (1 == has_name) {
+            /* Legacy fixed-width name field: bound length to H5Z_COMMON_NAME_LEN */
+            size_t name_len = strnlen((const char *)(*pp), H5Z_COMMON_NAME_LEN);
+
+            if (NULL == (filter.name = (char *)H5MM_malloc(name_len + 1)))
+                HGOTO_ERROR(H5E_PLIST, H5E_CANTALLOC, FAIL, "memory allocation failed for filter name");
+            H5MM_memcpy(filter.name, *pp, name_len);
+            filter.name[name_len] = '\0';
             *pp += H5Z_COMMON_NAME_LEN;
         } /* end if */
+        else if (2 == has_name) {
+            size_t name_len;
+
+            enc_size = *(*pp)++;
+            assert(enc_size < 256);
+            UINT64DECODE_VAR(*pp, enc_value, enc_size);
+            name_len = (size_t)enc_value;
+
+            if (NULL == (filter.name = (char *)H5MM_malloc(name_len + 1)))
+                HGOTO_ERROR(H5E_PLIST, H5E_CANTALLOC, FAIL, "memory allocation failed for filter name");
+            H5MM_memcpy(filter.name, *pp, name_len);
+            filter.name[name_len] = '\0';
+            *pp += name_len;
+        } /* end else-if */
         else
             filter.name = NULL;
 
@@ -1411,8 +1450,10 @@ H5P__ocrt_pipeline_dec(const void **_pp, void *_value)
         filter.cd_nelmts = (size_t)enc_value;
 
         if (filter.cd_nelmts) {
-            if (NULL == (filter.cd_values = (unsigned *)H5MM_malloc(sizeof(unsigned) * filter.cd_nelmts)))
+            if (NULL == (filter.cd_values = (unsigned *)H5MM_malloc(sizeof(unsigned) * filter.cd_nelmts))) {
+                filter.name = (char *)H5MM_xfree(filter.name);
                 HGOTO_ERROR(H5E_PLIST, H5E_CANTALLOC, FAIL, "memory allocation failed for cd_values");
+            }
         } /* end if */
         else
             filter.cd_values = NULL;
@@ -1422,8 +1463,28 @@ H5P__ocrt_pipeline_dec(const void **_pp, void *_value)
             H5_DECODE_UNSIGNED(*pp, filter.cd_values[v]);
 
         /* Add the filter to the I/O pipeline */
-        if (H5Z_append(pline, filter.id, filter.flags, filter.cd_nelmts, filter.cd_values) < 0)
+        if (H5Z_append(pline, filter.id, filter.flags, filter.cd_nelmts, filter.cd_values) < 0) {
+            filter.name      = (char *)H5MM_xfree(filter.name);
+            filter.cd_values = (unsigned *)H5MM_xfree(filter.cd_values);
             HGOTO_ERROR(H5E_PLINE, H5E_CANTINIT, FAIL, "unable to add filter to pipeline");
+        }
+
+        /* Restore decoded filter name while preserving internal _name vs heap invariant */
+        if (NULL != filter.name) {
+            H5Z_filter_info_t *dst_filt = &pline->filter[pline->nused - 1];
+            size_t             name_len = strlen(filter.name);
+
+            if (dst_filt->name && dst_filt->name != dst_filt->_name)
+                H5MM_xfree(dst_filt->name);
+
+            if (name_len + 1 <= H5Z_COMMON_NAME_LEN) {
+                H5MM_memcpy(dst_filt->_name, filter.name, name_len + 1);
+                dst_filt->name = dst_filt->_name;
+                filter.name    = (char *)H5MM_xfree(filter.name);
+            }
+            else
+                dst_filt->name = filter.name;
+        }
 
         /* Free cd_values, if it was allocated */
         filter.cd_values = (unsigned *)H5MM_xfree(filter.cd_values);
