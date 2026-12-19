@@ -16209,7 +16209,7 @@ test_select_hyperslab_fixes(void)
     {
         hsize_t        dims[1]  = {(hsize_t)0x200000000ULL};
         hsize_t        start[1] = {(hsize_t)0x100000005ULL}, count[1] = {5};
-        hssize_t       off[1]   = {-(hssize_t)0x100000000LL};
+        hssize_t       off[1] = {-(hssize_t)0x100000000LL};
         hsize_t        rs[1] = {0}, rstr[1] = {0}, rc[1] = {0}, rb[1] = {0};
         size_t         nalloc = 0;
         unsigned char *buf    = NULL;
