@@ -48,6 +48,8 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
     size_t         half_size;       /*1/2 of total size for swapping*/
     uint8_t       *s, *sp, *d, *dp; /*source and dest traversal ptrs*/
     uint8_t        dbuf[256] = {0}; /*temp destination buffer    */
+    uint8_t       *dbuf_alloc = NULL; /*heap temp dest buffer if >256B*/
+    uint8_t       *dbuf_ptr   = dbuf; /*active temp dest buffer   */
     size_t         msb_pad_offset;  /*offset for dest MSB padding    */
     size_t         i;
     uint8_t       *src_rev = NULL;      /*order-reversed source buffer  */
@@ -105,6 +107,13 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
                 direction = -1;
             }
 
+            /* Allocate heap temp destination buffer if destination size exceeds stack dbuf */
+            if (dst->shared->size > sizeof(dbuf)) {
+                if (NULL == (dbuf_alloc = H5MM_calloc(dst->shared->size)))
+                    HGOTO_ERROR(H5E_DATATYPE, H5E_CANTALLOC, FAIL, "unable to allocate temporary buffer");
+                dbuf_ptr = dbuf_alloc;
+            }
+
             /* Allocate space for order-reversed source buffer */
             if (conv_ctx->u.conv.cb_struct.func)
                 if (NULL == (src_rev = H5MM_calloc(src->shared->size)))
@@ -122,15 +131,15 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
                  */
                 if (direction > 0) {
                     s = sp;
-                    d = elmtno < olap ? dbuf : dp;
+                    d = elmtno < olap ? dbuf_ptr : dp;
                 } /* end if */
                 else {
                     s = sp;
-                    d = (elmtno + olap) >= nelmts ? dbuf : dp;
+                    d = (elmtno + olap) >= nelmts ? dbuf_ptr : dp;
                 } /* end else */
 #ifndef NDEBUG
                 /* I don't quite trust the overlap calculations yet  */
-                if (d == dbuf)
+                if (d == dbuf_ptr)
                     assert((dp >= sp && dp < sp + src->shared->size) ||
                            (sp >= dp && sp < dp + dst->shared->size));
                 else
@@ -247,7 +256,7 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
                  * If we had used a temporary buffer for the destination then we
                  * should copy the value to the true destination buffer.
                  */
-                if (d == dbuf)
+                if (d == dbuf_ptr)
                     H5MM_memcpy(dp, d, dst->shared->size);
                 if (buf_stride) {
                     sp += direction *
@@ -272,6 +281,8 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
     } /* end switch */
 
 done:
+    if (dbuf_alloc)
+        H5MM_xfree(dbuf_alloc);
     if (src_rev)
         H5MM_free(src_rev);
     FUNC_LEAVE_NOAPI(ret_value)
