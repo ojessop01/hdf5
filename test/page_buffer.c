@@ -48,6 +48,7 @@ static unsigned test_lru_processing(hid_t orig_fapl, const char *driver_name);
 static unsigned test_min_threshold(hid_t orig_fapl, const char *driver_name);
 static unsigned test_min_threshold_all_meta_types(hid_t orig_fapl, const char *driver_name);
 static unsigned test_stats_collection(hid_t orig_fapl, const char *driver_name);
+static unsigned test_format_convert(hid_t orig_fapl, const char *driver_name);
 
 /* helper routines */
 static unsigned create_file(char *filename, hid_t fcpl, hid_t fapl);
@@ -1842,6 +1843,115 @@ error:
 } /* test_min_threshold_all_meta_types */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_format_convert()
+ *
+ * Purpose:     Tests writing metadata after H5Fformat_convert() for a file
+ *              with page buffering. The file no longer uses paged
+ *              aggregation then.
+ *
+ * Return:      0 if test is successful
+ *              1 if test fails
+ *
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_format_convert(hid_t orig_fapl, const char *driver_name)
+{
+    char  filename[FILENAME_LEN];    /* Filename to use */
+    char  name[32];                  /* Name of groups and attributes */
+    hid_t file_id = H5I_INVALID_HID; /* File ID */
+    hid_t fcpl    = H5I_INVALID_HID;
+    hid_t fapl    = H5I_INVALID_HID;
+    hid_t sid     = H5I_INVALID_HID;
+    hid_t gid     = H5I_INVALID_HID;
+    hid_t aid     = H5I_INVALID_HID;
+    int   val;
+
+    TESTING("Page buffering and H5Fformat_convert()");
+
+    h5_fixname(FILENAME[0], orig_fapl, filename, sizeof(filename));
+
+    if ((fapl = H5Pcopy(orig_fapl)) < 0)
+        TEST_ERROR;
+    if (set_multi_split(driver_name, fapl, 4096) != 0)
+        TEST_ERROR;
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, true, (hsize_t)1) < 0)
+        TEST_ERROR;
+    if (H5Pset_file_space_page_size(fcpl, 4096) < 0)
+        TEST_ERROR;
+    if (H5Pset_page_buffer_size(fapl, 4 * 4096, 0, 0) < 0)
+        TEST_ERROR;
+
+    if ((file_id = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fformat_convert(file_id) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Create enough metadata for some of it to be at page boundaries */
+    if ((sid = H5Screate(H5S_SCALAR)) < 0)
+        FAIL_STACK_ERROR;
+    for (int i = 0; i < 100; i++) {
+        snprintf(name, sizeof(name), "name_%d", i);
+        if ((gid = H5Gcreate2(file_id, name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            FAIL_STACK_ERROR;
+        if ((aid = H5Acreate2(gid, name, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            FAIL_STACK_ERROR;
+        if (H5Awrite(aid, H5T_NATIVE_INT, &i) < 0)
+            FAIL_STACK_ERROR;
+        if (H5Aclose(aid) < 0)
+            FAIL_STACK_ERROR;
+        if (H5Gclose(gid) < 0)
+            FAIL_STACK_ERROR;
+    }
+    if (H5Fclose(file_id) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Check the attributes */
+    if ((file_id = H5Fopen(filename, H5F_ACC_RDONLY, orig_fapl)) < 0)
+        FAIL_STACK_ERROR;
+    for (int i = 0; i < 100; i++) {
+        snprintf(name, sizeof(name), "name_%d", i);
+        if ((aid = H5Aopen_by_name(file_id, name, name, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            FAIL_STACK_ERROR;
+        if (H5Aread(aid, H5T_NATIVE_INT, &val) < 0)
+            FAIL_STACK_ERROR;
+        if (val != i)
+            TEST_ERROR;
+        if (H5Aclose(aid) < 0)
+            FAIL_STACK_ERROR;
+    }
+
+    if (H5Fclose(file_id) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Sclose(sid) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fcpl) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Aclose(aid);
+        H5Gclose(gid);
+        H5Sclose(sid);
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+        H5Fclose(file_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* test_format_convert */
+
+/*-------------------------------------------------------------------------
  * Function:    test_pb_fapl_tolerance_at_open()
  *
  * Purpose:     Tests if the library tolerates setting fapl page buffer
@@ -2287,6 +2397,7 @@ main(void)
     nerrors += test_min_threshold_all_meta_types(fapl, driver_name);
     nerrors += test_stats_collection(fapl, driver_name);
     nerrors += test_pb_fapl_tolerance_at_open();
+    nerrors += test_format_convert(fapl, driver_name);
 
     h5_delete_all_test_files(FILENAME, fapl);
     H5Pclose(fapl);
