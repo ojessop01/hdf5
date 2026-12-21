@@ -2215,6 +2215,64 @@ test_genprop_deprec_list(void)
 
 /****************************************************************
 **
+**  test_genprop_equal_chunk(): Test H5Pequal on chunked layouts
+**
+****************************************************************/
+static void
+test_genprop_equal_chunk(void)
+{
+    hid_t   dcpl1, dcpl2;         /* Property lists to compare */
+    hsize_t chunk1[2] = {10, 20}; /* Chunk dimensions */
+    hsize_t chunk2[2] = {10, 30}; /* Chunk dimensions differing only in the last one */
+    herr_t  ret;                  /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing Chunked Layout H5Pequal Functionality\n"));
+
+    dcpl1 = H5Pcreate(H5P_DATASET_CREATE);
+    CHECK(dcpl1, FAIL, "H5Pcreate");
+    dcpl2 = H5Pcreate(H5P_DATASET_CREATE);
+    CHECK(dcpl2, FAIL, "H5Pcreate");
+
+    /* Different last chunk dimension */
+    ret = H5Pset_chunk(dcpl1, 2, chunk1);
+    CHECK_I(ret, "H5Pset_chunk");
+    ret = H5Pset_chunk(dcpl2, 2, chunk2);
+    CHECK_I(ret, "H5Pset_chunk");
+    ret = H5Pequal(dcpl1, dcpl2);
+    VERIFY(ret, 0, "H5Pequal");
+
+    /* Same chunk dimensions */
+    ret = H5Pset_chunk(dcpl2, 2, chunk1);
+    CHECK_I(ret, "H5Pset_chunk");
+    ret = H5Pequal(dcpl1, dcpl2);
+    VERIFY(ret, 1, "H5Pequal");
+
+    ret = H5Pclose(dcpl1);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose(dcpl2);
+    CHECK_I(ret, "H5Pclose");
+
+    /* Chunked layout, with no chunk dimensions set */
+    dcpl1 = H5Pcreate(H5P_DATASET_CREATE);
+    CHECK(dcpl1, FAIL, "H5Pcreate");
+    dcpl2 = H5Pcreate(H5P_DATASET_CREATE);
+    CHECK(dcpl2, FAIL, "H5Pcreate");
+    ret = H5Pset_layout(dcpl1, H5D_CHUNKED);
+    CHECK_I(ret, "H5Pset_layout");
+    ret = H5Pset_layout(dcpl2, H5D_CHUNKED);
+    CHECK_I(ret, "H5Pset_layout");
+    ret = H5Pequal(dcpl1, dcpl2);
+    VERIFY(ret, 1, "H5Pequal");
+
+    ret = H5Pclose(dcpl1);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose(dcpl2);
+    CHECK_I(ret, "H5Pclose");
+} /* end test_genprop_equal_chunk() */
+
+/****************************************************************
+**
 **  test_genprop(): Main generic property testing routine.
 **
 ****************************************************************/
@@ -2246,6 +2304,9 @@ test_genprop(void H5_ATTR_UNUSED *params)
     test_genprop_equal();    /* Tests for more H5Pequal verification */
     test_genprop_path();     /* Tests for class path verification */
     test_genprop_refcount(); /* Tests for class reference counting */
+
+    /* Test H5Pequal on chunked layouts */
+    test_genprop_equal_chunk();
 
 #ifndef H5_NO_DEPRECATED_SYMBOLS
     test_genprop_deprec_class(); /* Tests for deprecated routines */
