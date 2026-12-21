@@ -5292,6 +5292,84 @@ error:
 } /* end test_nbit_flt_size() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_nbit_noop
+ *
+ * Purpose:     Tests the nbit filter with a datatype that it doesn't
+ *              compress.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_nbit_noop(hid_t file)
+{
+    hid_t         dataset = H5I_INVALID_HID, space = H5I_INVALID_HID, dc = H5I_INVALID_HID;
+    const hsize_t size[1]   = {8};
+    const hsize_t offset[1] = {0};
+    uint32_t      orig_data[8];
+    uint32_t      new_data[8];
+    size_t        i;
+
+    TESTING("    nbit bitfield (no compression)");
+
+    for (i = 0; i < 8; i++)
+        orig_data[i] = (uint32_t)(0x01234567 * i);
+
+    if ((space = H5Screate_simple(1, size, NULL)) < 0)
+        TEST_ERROR;
+    if ((dc = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dc, 1, size) < 0)
+        TEST_ERROR;
+
+    /* Write the data through the filter, which must not fail when it's mandatory */
+    if (H5Pset_filter(dc, H5Z_FILTER_NBIT, H5Z_FLAG_MANDATORY, 0, NULL) < 0)
+        TEST_ERROR;
+    if ((dataset = H5Dcreate2(file, "nbit_noop", H5T_NATIVE_B32, space, H5P_DEFAULT, dc, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(dataset, H5T_NATIVE_B32, H5S_ALL, H5S_ALL, H5P_DEFAULT, orig_data) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dataset) < 0)
+        TEST_ERROR;
+
+    /* Write the data directly, with a filter mask of 0.  This gives the same chunk as writing it
+     * through the filter, and tests reading it independently. */
+    if ((dataset =
+             H5Dcreate2(file, "nbit_noop_direct", H5T_NATIVE_B32, space, H5P_DEFAULT, dc, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite_chunk(dataset, H5P_DEFAULT, 0, offset, sizeof(orig_data), orig_data) < 0)
+        TEST_ERROR;
+    memset(new_data, 0, sizeof(new_data));
+    if (H5Dread(dataset, H5T_NATIVE_B32, H5S_ALL, H5S_ALL, H5P_DEFAULT, new_data) < 0)
+        TEST_ERROR;
+    if (memcmp(orig_data, new_data, sizeof(orig_data)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(dataset) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dc) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dataset);
+        H5Pclose(dc);
+        H5Sclose(space);
+    }
+    H5E_END_TRY
+    return FAIL;
+} /* end test_nbit_noop() */
+
+/*-------------------------------------------------------------------------
  * Function:    test_scaleoffset_int
  *
  * Purpose:     Tests the integer datatype for scaleoffset filter
@@ -22745,6 +22823,7 @@ main(void)
                     nerrors += (test_nbit_compound_3(file) < 0 ? 1 : 0);
                     nerrors += (test_nbit_int_size(file) < 0 ? 1 : 0);
                     nerrors += (test_nbit_flt_size(file) < 0 ? 1 : 0);
+                    nerrors += (test_nbit_noop(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_int(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_int_2(file) < 0 ? 1 : 0);
                     nerrors += (test_scaleoffset_float(file) < 0 ? 1 : 0);
