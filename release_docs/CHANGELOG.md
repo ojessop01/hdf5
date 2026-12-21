@@ -129,6 +129,12 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed I/O on virtual datasets with many mappings and an empty one
+
+   Reading from or writing to a virtual dataset failed if nothing was selected in one of
+   its mappings and it had enough mappings for the library to use a spatial tree to look
+   them up.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
