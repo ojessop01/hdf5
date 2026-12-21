@@ -16192,6 +16192,41 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_hyper_blocklist_end(): Test retrieving more blocks than
+**      there are in a 1-D hyperslab selection.
+**
+****************************************************************/
+static void
+test_hyper_blocklist_end(void)
+{
+    hid_t   sid;                                           /* Dataspace ID */
+    hsize_t dims[1]  = {20};                               /* Dataspace dimensions */
+    hsize_t start[1] = {0}, stride[1] = {4};               /* Hyperslab start and stride */
+    hsize_t count[1] = {3}, block[1] = {2};                /* Hyperslab count and block */
+    hsize_t blocks[10];                                    /* Blocks retrieved */
+    hsize_t expected[10] = {4, 5, 8, 9, 0, 0, 0, 0, 0, 0}; /* Blocks expected */
+    herr_t  ret;                                           /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing retrieving more hyperslab blocks than are selected\n"));
+
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, stride, count, block);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+    /* Only two blocks are left after the first one */
+    memset(blocks, 0, sizeof(blocks));
+    ret = H5Sget_select_hyper_blocklist(sid, (hsize_t)1, (hsize_t)5, blocks);
+    CHECK(ret, FAIL, "H5Sget_select_hyper_blocklist");
+    VERIFY(memcmp(blocks, expected, sizeof(blocks)), 0, "H5Sget_select_hyper_blocklist");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_hyper_blocklist_end() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16372,6 +16407,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test 'regular' hyperslab query routines */
     test_hyper_regular();
+
+    /* Test retrieving more hyperslab blocks than are selected */
+    test_hyper_blocklist_end();
 
     /* Test unlimited hyperslab selections */
     test_hyper_unlim();

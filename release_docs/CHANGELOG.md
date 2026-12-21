@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed an infinite loop in `H5Sget_select_hyper_blocklist()`
+
+   `H5Sget_select_hyper_blocklist()` never returned if it was asked for more blocks than
+   were left in the selection of a one-dimensional dataspace. It now stops at the last
+   block, as documented.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
