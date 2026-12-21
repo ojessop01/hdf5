@@ -129,6 +129,15 @@ H5T__conv_array(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
                 HGOTO_ERROR(H5E_DATATYPE, H5E_BADVALUE, FAIL, "invalid datatype conversion context pointer");
             priv = (H5T_conv_array_t *)cdata->priv;
 
+            /* The path between the parent types may have been freed since it was saved */
+            if (cdata->recalc) {
+                if (NULL == (priv->tpath = H5T_path_find(src->shared->parent, dst->shared->parent)))
+                    HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL,
+                                "unable to convert between src and dest datatype");
+                cdata->need_bkg = priv->tpath->cdata.need_bkg;
+                cdata->recalc   = false;
+            }
+
             /* Initialize temporary conversion context */
             tmp_conv_ctx = *conv_ctx;
 
