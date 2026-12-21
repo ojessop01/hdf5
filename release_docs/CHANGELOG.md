@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed writes with a size of zero in the core driver with write tracking
+
+   In parallel builds, a write with a size of zero failed an assertion or marked a wrong
+   region of the file as changed if `H5Pset_core_write_tracking()` was used.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

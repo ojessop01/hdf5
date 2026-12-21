@@ -320,6 +320,7 @@ test_core(void)
     bool          backing_store;                  /* use backing store?           */
     bool          use_write_tracking;             /* write tracking flag          */
     size_t        write_tracking_page_size;       /* write tracking page size     */
+    H5FD_t       *file   = NULL;                  /* file opened with the driver  */
     int          *data_w = NULL;                  /* data written to the dataset  */
     int          *data_r = NULL;                  /* data read from the dataset   */
     int           val;                            /* data value                   */
@@ -625,6 +626,32 @@ test_core(void)
     if (H5Fclose(fid) < 0)
         TEST_ERROR;
     h5_delete_test_file(FILENAME[1], fapl_id);
+
+    /************************************************************************
+     * Check that empty writes work with write tracking
+     ************************************************************************/
+
+    if (H5Pset_fapl_core(fapl_id, (size_t)CORE_INCREMENT, true) < 0)
+        TEST_ERROR;
+    if (H5Pset_core_write_tracking(fapl_id, true, (size_t)CORE_PAGE_SIZE) < 0)
+        TEST_ERROR;
+    if (NULL ==
+        (file = H5FDopen(filename, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl_id, HADDR_UNDEF)))
+        TEST_ERROR;
+    if (H5FDset_eoa(file, H5FD_MEM_DRAW, (haddr_t)CORE_PAGE_SIZE) < 0)
+        TEST_ERROR;
+    val = 1;
+    if (H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, sizeof(int), &val) < 0)
+        TEST_ERROR;
+    if (H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, (size_t)0, &val) < 0)
+        TEST_ERROR;
+    if (H5FDwrite(file, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)16, (size_t)0, &val) < 0)
+        TEST_ERROR;
+    if (H5FDclose(file) < 0)
+        TEST_ERROR;
+    file = NULL;
+    if (HDremove(filename) < 0)
+        TEST_ERROR;
 
     /************************************************************************
      * Check that delete behavior works correctly

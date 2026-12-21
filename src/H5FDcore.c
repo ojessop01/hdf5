@@ -1383,7 +1383,7 @@ H5FD__core_write(H5FD_t *_file, H5FD_mem_t H5_ATTR_UNUSED type, hid_t H5_ATTR_UN
     } /* end if */
 
     /* Add the buffer region to the dirty list if using that optimization */
-    if (file->dirty_list) {
+    if (file->dirty_list && size > 0) {
         haddr_t start = addr;
         haddr_t end   = addr + (haddr_t)size - 1;
 
