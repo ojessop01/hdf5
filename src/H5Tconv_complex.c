@@ -41,8 +41,8 @@
 static herr_t H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t *conv_ctx,
                                      size_t nelmts, size_t buf_stride, void *buf);
 static herr_t H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8_t *d,
-                                     const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev,
-                                     bool *exception_handled);
+                                     uint8_t *src_elem, uint8_t *dst_elem, const H5T_conv_ctx_t *conv_ctx,
+                                     uint8_t *src_rev, bool *exception_handled);
 
 /*-------------------------------------------------------------------------
  * Function:    H5T__conv_complex
@@ -384,7 +384,7 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
         else {
             bool exception_handled = false;
 
-            if (H5T__conv_complex_part(src_p, dst_p, s, d, conv_ctx, src_rev, &exception_handled) < 0)
+            if (H5T__conv_complex_part(src_p, dst_p, s, d, s, d, conv_ctx, src_rev, &exception_handled) < 0)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "can't convert real part of complex number");
 
             /* If an exception was handled, go to the next element */
@@ -403,8 +403,8 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
         else {
             bool exception_handled = false;
 
-            if (H5T__conv_complex_part(src_p, dst_p, s + src_part_size, d + dst_part_size, conv_ctx, src_rev,
-                                       &exception_handled) < 0)
+            if (H5T__conv_complex_part(src_p, dst_p, s + src_part_size, d + dst_part_size, s, d, conv_ctx,
+                                       src_rev, &exception_handled) < 0)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL,
                             "can't convert imaginary part of complex number");
 
@@ -505,8 +505,9 @@ done:
  *-------------------------------------------------------------------------
  */
 static herr_t
-H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8_t *d,
-                       const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev, bool *exception_handled)
+H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8_t *d, uint8_t *src_elem,
+                       uint8_t *dst_elem, const H5T_conv_ctx_t *conv_ctx, uint8_t *src_rev,
+                       bool *exception_handled)
 {
     H5T_conv_ret_t except_ret = H5T_CONV_UNHANDLED; /* return of conversion exception callback function */
     H5T_atomic_t   src_atomic;                      /* source datatype atomic info                      */
@@ -625,15 +626,15 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
          * original byte order.
          */
         if (conv_ctx->u.conv.cb_struct.func) { /* If user's exception handler is present, use it */
-            /* Reverse source buffer order first */
-            H5T__reverse_order(src_rev, s, src_p);
+            /* Reverse source buffer order first.  The callback gets the whole complex number. */
+            H5T__reverse_order(src_rev, src_elem, src_p);
 
             /* Prepare & restore library for user callback */
             H5_BEFORE_USER_CB(FAIL)
                 {
                     except_ret = (conv_ctx->u.conv.cb_struct.func)(
                         H5T_CONV_EXCEPT_RANGE_HI, conv_ctx->u.conv.src_type_id, conv_ctx->u.conv.dst_type_id,
-                        src_rev, d, conv_ctx->u.conv.cb_struct.user_data);
+                        src_rev, dst_elem, conv_ctx->u.conv.cb_struct.user_data);
                 }
             H5_AFTER_USER_CB(FAIL)
         }
@@ -722,15 +723,16 @@ H5T__conv_complex_part(const H5T_t *src_p, const H5T_t *dst_p, uint8_t *s, uint8
              * hand it is in the original byte order.
              */
             if (conv_ctx->u.conv.cb_struct.func) { /* If user's exception handler is present, use it */
-                /* Reverse source buffer order first */
-                H5T__reverse_order(src_rev, s, src_p);
+                /* Reverse source buffer order first.  The callback gets the whole complex number. */
+                H5T__reverse_order(src_rev, src_elem, src_p);
 
                 /* Prepare & restore library for user callback */
                 H5_BEFORE_USER_CB(FAIL)
                     {
                         except_ret = (conv_ctx->u.conv.cb_struct.func)(
                             H5T_CONV_EXCEPT_RANGE_HI, conv_ctx->u.conv.src_type_id,
-                            conv_ctx->u.conv.dst_type_id, src_rev, d, conv_ctx->u.conv.cb_struct.user_data);
+                            conv_ctx->u.conv.dst_type_id, src_rev, dst_elem,
+                            conv_ctx->u.conv.cb_struct.user_data);
                     }
                 H5_AFTER_USER_CB(FAIL)
             }

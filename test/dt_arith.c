@@ -10833,6 +10833,86 @@ run_fp_int_conv(const char *name)
     return nerrors;
 }
 
+/* Conversion exception callback for test_complex_except_buffers(), checks the source value and sets both
+ * parts of the destination value to zero */
+static H5T_conv_ret_t
+complex_except_buffers_cb(H5T_conv_except_t except_type, hid_t H5_ATTR_UNUSED src_id,
+                          hid_t H5_ATTR_UNUSED dst_id, void *src_buf, void *dst_buf, void *op_data)
+{
+    if (except_type != H5T_CONV_EXCEPT_RANGE_HI || memcmp(src_buf, op_data, 2 * sizeof(double)) != 0)
+        return H5T_CONV_ABORT;
+    memset(dst_buf, 0, 2 * sizeof(float));
+
+    return H5T_CONV_HANDLED;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_complex_except_buffers
+ *
+ * Purpose:     Tests that the conversion exception callback receives the
+ *              whole complex number, whichever part of it overflows.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_complex_except_buffers(void)
+{
+    double  src[2][2] = {{1.0e40, 1.0}, {1.0, 1.0e40}};
+    double *buf       = NULL;
+    float   dst[2];
+    hid_t   src_id  = H5I_INVALID_HID;
+    hid_t   dst_id  = H5I_INVALID_HID;
+    hid_t   dxpl_id = H5I_INVALID_HID;
+
+    TESTING("exception callback buffers in complex number conversions");
+
+    if ((src_id = H5Tcomplex_create(H5T_NATIVE_DOUBLE)) < 0)
+        TEST_ERROR;
+    if ((dst_id = H5Tcomplex_create(H5T_IEEE_F32BE)) < 0)
+        TEST_ERROR;
+    if ((dxpl_id = H5Pcreate(H5P_DATASET_XFER)) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = (double *)malloc(sizeof(src[0]))))
+        TEST_ERROR;
+
+    for (size_t i = 0; i < NELMTS(src); i++) {
+        if (H5Pset_type_conv_cb(dxpl_id, complex_except_buffers_cb, src[i]) < 0)
+            TEST_ERROR;
+        memcpy(buf, src[i], sizeof(src[i]));
+        if (H5Tconvert(src_id, dst_id, 1, buf, NULL, dxpl_id) < 0)
+            TEST_ERROR;
+        memcpy(dst, buf, sizeof(dst));
+        if (!H5_FLT_ABS_EQUAL(dst[0], 0.0F) || !H5_FLT_ABS_EQUAL(dst[1], 0.0F))
+            TEST_ERROR;
+    }
+
+    free(buf);
+    if (H5Tclose(src_id) < 0)
+        TEST_ERROR;
+    if (H5Tclose(dst_id) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dxpl_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src_id);
+        H5Tclose(dst_id);
+        H5Pclose(dxpl_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -10897,6 +10977,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test the exception callback in complex number conversions */
+    nerrors += (unsigned long)test_complex_except_buffers();
 
     /*----------------------------------------------------------------------
      * Software tests
