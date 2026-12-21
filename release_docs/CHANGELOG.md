@@ -142,6 +142,13 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed access flags of files that are in the external file cache
+
+   With an external file cache (`H5Pset_elink_file_cache_size()`), a file that was opened
+   before was used for an external link even if its access was not the one requested, for
+   example with `H5Pset_elink_acc_flags()`. This allowed changes to a file that should be
+   read-only.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
