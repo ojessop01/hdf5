@@ -2844,6 +2844,9 @@ H5Ssel_iter_create(hid_t space_id, size_t elmt_size, unsigned flags)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, H5I_INVALID_HID, "not a dataspace");
     if (elmt_size == 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADVALUE, H5I_INVALID_HID, "element size must be greater than 0");
+    if (H5S_get_select_unlim_dim(space) >= 0)
+        HGOTO_ERROR(H5E_DATASPACE, H5E_UNSUPPORTED, H5I_INVALID_HID,
+                    "can't iterate over an unlimited selection");
     if (flags != (flags & H5S_SEL_ITER_ALL_PUBLIC_FLAGS))
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADVALUE, H5I_INVALID_HID, "invalid selection iterator flag");
 
@@ -3057,6 +3060,8 @@ H5Ssel_iter_reset(hid_t sel_iter_id, hid_t space_id)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "not a dataspace selection iterator");
     if (NULL == (space = (H5S_t *)H5I_object_verify(space_id, H5I_DATASPACE)))
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "not a dataspace");
+    if (H5S_get_select_unlim_dim(space) >= 0)
+        HGOTO_ERROR(H5E_DATASPACE, H5E_UNSUPPORTED, FAIL, "can't iterate over an unlimited selection");
 
     /* Call selection type-specific release routine */
     if (H5S_SELECT_ITER_RELEASE(sel_iter) < 0)
