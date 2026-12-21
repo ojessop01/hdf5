@@ -16192,6 +16192,46 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_hyper_op_zero(): Test combining a hyperslab with
+**      the "all" selection of an extent with a zero-sized dimension.
+**
+****************************************************************/
+static void
+test_select_hyper_op_zero(void)
+{
+    hid_t    sid;                                  /* Dataspace ID */
+    hsize_t  dims[2]    = {0, 10};                 /* Dataspace dimensions */
+    hsize_t  maxdims[2] = {H5S_UNLIMITED, 10};     /* Dataspace maximum dimensions */
+    hsize_t  start[2] = {0, 0}, count[2] = {2, 3}; /* Hyperslab to combine */
+    hssize_t npoints;                              /* Number of elements selected */
+    herr_t   ret;                                  /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing hyperslab operations with a zero-sized dimension\n"));
+
+    sid = H5Screate_simple(2, dims, maxdims);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    /* Nothing is selected, so XOR should select the hyperslab */
+    ret = H5Sselect_hyperslab(sid, H5S_SELECT_XOR, start, NULL, count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    npoints = H5Sget_select_npoints(sid);
+    VERIFY(npoints, 6, "H5Sget_select_npoints");
+
+    /* NOTB should select nothing */
+    ret = H5Sselect_all(sid);
+    CHECK(ret, FAIL, "H5Sselect_all");
+    ret = H5Sselect_hyperslab(sid, H5S_SELECT_NOTB, start, NULL, count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    npoints = H5Sget_select_npoints(sid);
+    VERIFY(npoints, 0, "H5Sget_select_npoints");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_hyper_op_zero() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16375,6 +16415,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test unlimited hyperslab selections */
     test_hyper_unlim();
+
+    /* Test hyperslab operations with a zero-sized dimension */
+    test_select_hyper_op_zero();
 
     /* Test the consistency of internal data structures of selection */
     test_internal_consistency();

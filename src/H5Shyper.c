@@ -10194,7 +10194,14 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
                         if (H5S_select_hyperslab(space, H5S_SELECT_SET, tmp_start, tmp_stride, tmp_count,
                                                  tmp_block) < 0)
                             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't convert selection");
-                    } /* end case */
+
+                        /* A zero-sized extent is converted to a "none" selection */
+                        if (H5S_GET_SELECT_TYPE(space) == H5S_SEL_NONE) {
+                            if (op == H5S_SELECT_NOTB)
+                                HGOTO_DONE(SUCCEED); /* Selection stays "none" */
+                            op = H5S_SELECT_SET;     /* "xor" maps to "set" */
+                        }                            /* end if */
+                    }                                /* end case */
                     break;
 
                 case H5S_SELECT_NOTA: /* Binary "B not A" operation for hyperslabs */
