@@ -252,6 +252,14 @@ H5F__efc_open(bool try, H5F_efc_t *efc, H5F_t **_file, const char *name, unsigne
             HGOTO_ERROR(H5E_FILE, H5E_CANTCREATE, FAIL, "can't create skip list");
     } /* end else */
 
+    /* Evict the file if it isn't in use and was opened with different access,
+     * so that it's opened again below */
+    if (ent && 0 == ent->nopen && (H5F_INTENT(ent->file) & H5F_ACC_RDWR) != (flags & H5F_ACC_RDWR)) {
+        if (H5F__efc_remove_ent(efc, ent) < 0)
+            HGOTO_ERROR(H5E_FILE, H5E_CANTREMOVE, FAIL, "can't remove entry from external file cache");
+        ent = H5FL_FREE(H5F_efc_ent_t, ent);
+    } /* end if */
+
     /* If we found the file update the LRU list and return the cached file,
      * otherwise open the file and cache it */
     if (ent) {

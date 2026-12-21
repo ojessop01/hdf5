@@ -2624,6 +2624,69 @@ error:
 } /* test_graph_cycle */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_access_flags
+ *
+ * Purpose:     Tests that a file in the EFC is opened again if it's needed
+ *              with different access flags.
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_access_flags(void)
+{
+    const unsigned flags[4] = {H5F_ACC_RDWR, H5F_ACC_RDONLY, H5F_ACC_RDONLY, H5F_ACC_RDWR};
+    H5F_t         *f0       = NULL; /* Parent file containing EFC */
+    H5F_t         *f1       = NULL; /* Child file */
+
+    TESTING("different access flags");
+
+    /* Create the child file, without an EFC */
+    if (H5Pset_elink_file_cache_size(fapl_id, 0) < 0)
+        TEST_ERROR;
+    if (H5F_open(false, &f1, filename[1], H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fcpl_id, fapl_id) < 0)
+        FAIL_STACK_ERROR;
+    if (H5F_try_close(f1, NULL) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Open the parent file, with an EFC */
+    if (H5Pset_elink_file_cache_size(fapl_id, 3) < 0)
+        TEST_ERROR;
+    if (H5F_open(false, &f0, filename[0], H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fcpl_id, fapl_id) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_elink_file_cache_size(fapl_id, 0) < 0)
+        TEST_ERROR;
+
+    /* Open the child file through the EFC with different access flags */
+    for (int i = 0; i < 4; i++) {
+        if (H5F__efc_open(false, f0->shared->efc, &f1, filename[1], flags[i], fcpl_id, fapl_id) < 0)
+            FAIL_STACK_ERROR;
+        if ((H5F_INTENT(f1) & H5F_ACC_RDWR) != flags[i])
+            TEST_ERROR;
+        if (H5F_efc_close(f0, f1) < 0)
+            FAIL_STACK_ERROR;
+    }
+
+    if (H5F_try_close(f0, NULL) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        if (f0)
+            H5F_try_close(f0, NULL);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* end test_access_flags */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the external file cache code
@@ -2680,6 +2743,7 @@ main(void)
     nerrors += test_single();
     nerrors += test_graph_nocycle();
     nerrors += test_graph_cycle();
+    nerrors += test_access_flags();
 
     /* Close property lists */
     if (H5Pclose(fcpl_id) < 0)
