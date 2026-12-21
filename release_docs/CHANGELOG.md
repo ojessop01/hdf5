@@ -102,6 +102,12 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed I/O on virtual datasets with 32 dimensions and many mappings
+
+   Reading from or writing to a virtual dataset with the maximum number of dimensions
+   (`H5S_MAX_RANK`) failed if it had enough mappings for the library to use a spatial tree
+   to look them up.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
