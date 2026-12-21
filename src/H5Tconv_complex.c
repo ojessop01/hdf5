@@ -350,19 +350,18 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
                                          (size_t)1, true);
                     }
                 }
-                else {
-                    /* There are many NaN values, so we just set all bits of the significand. */
-                    if (realval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
-                        H5T__bit_copy(d, dst_atomic.u.f.sign, s, src_atomic.u.f.sign, (size_t)1);
-                        H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
-                        H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
-                    }
-                    if (imagval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
-                        H5T__bit_copy(d + dst_part_size, dst_atomic.u.f.sign, s + src_part_size,
-                                      src_atomic.u.f.sign, (size_t)1);
-                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
-                        H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
-                    }
+
+                /* There are many NaN values, so we just set all bits of the significand. */
+                if (realval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
+                    H5T__bit_copy(d, dst_atomic.u.f.sign, s, src_atomic.u.f.sign, (size_t)1);
+                    H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
+                    H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
+                }
+                if (imagval_type == H5T_CONV_FLOAT_SPECVAL_NAN) {
+                    H5T__bit_copy(d + dst_part_size, dst_atomic.u.f.sign, s + src_part_size,
+                                  src_atomic.u.f.sign, (size_t)1);
+                    H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, true);
+                    H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, true);
                 }
             }
             else if (except_ret == H5T_CONV_HANDLED) {
@@ -372,16 +371,15 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
             }
             else if (except_ret == H5T_CONV_ABORT)
                 HGOTO_ERROR(H5E_DATATYPE, H5E_CANTCONVERT, FAIL, "can't handle conversion exception");
-
-            goto padding;
         }
 
+        /* Convert the parts that weren't handled above */
         if (real_zero) {
             H5T__bit_copy(d, dst_atomic.u.f.sign, s, src_atomic.u.f.sign, (size_t)1);
             H5T__bit_set(d, dst_atomic.u.f.epos, dst_atomic.u.f.esize, false);
             H5T__bit_set(d, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
         }
-        else {
+        else if (!real_except) {
             bool exception_handled = false;
 
             if (H5T__conv_complex_part(src_p, dst_p, s, d, conv_ctx, src_rev, &exception_handled) < 0)
@@ -400,7 +398,7 @@ H5T__conv_complex_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ct
             H5T__bit_set(d + dst_part_size, dst_atomic.u.f.epos, dst_atomic.u.f.esize, false);
             H5T__bit_set(d + dst_part_size, dst_atomic.u.f.mpos, dst_atomic.u.f.msize, false);
         }
-        else {
+        else if (!imag_except) {
             bool exception_handled = false;
 
             if (H5T__conv_complex_part(src_p, dst_p, s + src_part_size, d + dst_part_size, conv_ctx, src_rev,

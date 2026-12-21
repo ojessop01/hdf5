@@ -10834,6 +10834,84 @@ run_fp_int_conv(const char *name)
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_complex_special_parts
+ *
+ * Purpose:     Tests software conversions of complex numbers where one or
+ *              both of the parts are infinity or NaN.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_complex_special_parts(void)
+{
+    const double part[] = {INFINITY, -INFINITY, NAN, 2.5, -0.0};
+    double       src[NELMTS(part) * NELMTS(part)][2];
+    double       buf[NELMTS(src)][2];
+    float        dst[NELMTS(src)][2];
+    hid_t        src_id = H5I_INVALID_HID;
+    hid_t        dst_id = H5I_INVALID_HID;
+    hid_t        out_id = H5I_INVALID_HID;
+
+    TESTING("complex number conversions with infinity and NaN");
+
+    /* Use all combinations for the real and imaginary parts */
+    for (size_t i = 0; i < NELMTS(src); i++) {
+        src[i][0] = part[i / NELMTS(part)];
+        src[i][1] = part[i % NELMTS(part)];
+    }
+
+    if ((src_id = H5Tcomplex_create(H5T_NATIVE_DOUBLE)) < 0)
+        TEST_ERROR;
+    if ((dst_id = H5Tcomplex_create(H5T_IEEE_F32BE)) < 0)
+        TEST_ERROR;
+    if ((out_id = H5Tcomplex_create(H5T_NATIVE_FLOAT)) < 0)
+        TEST_ERROR;
+
+    memcpy(buf, src, sizeof(src));
+    if (H5Tconvert(src_id, dst_id, NELMTS(src), buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (H5Tconvert(dst_id, out_id, NELMTS(src), buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    memcpy(dst, buf, sizeof(dst));
+
+    for (size_t i = 0; i < NELMTS(src); i++)
+        for (size_t j = 0; j < 2; j++) {
+            float expected = (float)src[i][j];
+
+            if (isnan(expected) ? !isnan(dst[i][j]) : memcmp(&dst[i][j], &expected, sizeof(float)) != 0) {
+                H5_FAILED();
+                printf("    (%g, %g) was converted to (%g, %g)\n", src[i][0], src[i][1], (double)dst[i][0],
+                       (double)dst[i][1]);
+                goto error;
+            }
+        }
+
+    if (H5Tclose(src_id) < 0)
+        TEST_ERROR;
+    if (H5Tclose(dst_id) < 0)
+        TEST_ERROR;
+    if (H5Tclose(out_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src_id);
+        H5Tclose(dst_id);
+        H5Tclose(out_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the data type(integer and floating-point number).
@@ -10897,6 +10975,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test complex number conversions with infinity and NaN */
+    nerrors += (unsigned long)test_complex_special_parts();
 
     /*----------------------------------------------------------------------
      * Software tests
