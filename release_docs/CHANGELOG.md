@@ -159,6 +159,12 @@ documented.
 
 Fixes GitHub issue #6757.
 
+### Fixed a crash after a failed read of chunks with multiple threads
+
+   If `H5Dread()` failed while it was preparing to read chunks with multiple threads (see
+   `H5TSset_internal_threads()`), later reads of the same chunks could crash, because
+   chunks without data had been left in the chunk cache.
+
 ### Fixed a heap buffer overflow when reading a corrupted version 2 B-tree node
 
    The record count for a version 2 B-tree node is read from the file and was not checked against the node's capacity. A corrupted file could declare more records than a node can hold, causing reads past the end of the node image. The library now rejects such a node when it is loaded.
