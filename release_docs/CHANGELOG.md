@@ -102,6 +102,12 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed old data in the copy of an open contiguous dataset
+
+   If `H5Ocopy()` copied a contiguous dataset that was open and had recently been written
+   to, the copy could be missing the last changes if they were still in the sieve buffer
+   and the dataset was larger than that buffer.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
