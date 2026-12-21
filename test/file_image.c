@@ -1316,6 +1316,63 @@ error:
     return 1;
 } /* test_get_file_image_error_rejection() */
 
+/******************************************************************************
+ * Function:    test_file_image_equal
+ *
+ * Purpose:     Test that H5Pequal() compares the whole file image
+ *
+ * Returns:     Success: 0
+ *              Failure: 1
+ *
+ ******************************************************************************/
+static int
+test_file_image_equal(void)
+{
+    hid_t         fapl_1      = H5I_INVALID_HID;
+    hid_t         fapl_2      = H5I_INVALID_HID;
+    unsigned char image1[512] = {0};
+    unsigned char image2[512] = {0};
+
+    TESTING("H5Pequal() with file images");
+
+    if ((fapl_1 = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+    if ((fapl_2 = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Images that differ only in the last byte */
+    image2[sizeof(image2) - 1] = 1;
+    if (H5Pset_file_image(fapl_1, image1, sizeof(image1)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_file_image(fapl_2, image2, sizeof(image2)) < 0)
+        FAIL_STACK_ERROR;
+    VERIFY(H5Pequal(fapl_1, fapl_2) == false, "Different images compare equal");
+
+    /* Identical images, smaller than the property that describes them */
+    if (H5Pset_file_image(fapl_1, image1, 8) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_file_image(fapl_2, image2, 8) < 0)
+        FAIL_STACK_ERROR;
+    VERIFY(H5Pequal(fapl_1, fapl_2) == true, "Identical images compare different");
+
+    if (H5Pclose(fapl_1) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl_2) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl_1);
+        H5Pclose(fapl_2);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_file_image_equal() */
+
 int
 main(void)
 {
@@ -1330,6 +1387,7 @@ main(void)
     printf("Testing File Image Functionality.\n");
 
     errors += test_properties();
+    errors += test_file_image_equal();
     errors += test_callbacks();
 
     if (h5_driver_is_default_vfd_compatible(H5P_DEFAULT, &driver_is_default_compatible) < 0)

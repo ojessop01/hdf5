@@ -129,6 +129,13 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed `H5Pequal()` for file access property lists with a file image
+
+   `H5Pequal()` compared a fixed number of bytes of the images set with
+   `H5Pset_file_image()`, instead of the whole image. Images that differed only after
+   those bytes were reported as equal, and comparing smaller images read past the end of
+   their buffers.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
