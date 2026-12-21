@@ -13468,6 +13468,117 @@ error:
 } /* end test_decode_partial_virtual_layout() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_max_rank_tree
+ *
+ * Purpose:     Tests I/O on a virtual dataset with the maximum number of
+ *              dimensions, and enough mappings for the library to use a
+ *              spatial tree.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_max_rank_tree(hid_t fapl)
+{
+    char    srcfilename[FILENAME_BUF_SIZE];
+    char    vfilename[FILENAME_BUF_SIZE];
+    hsize_t src_dims[1] = {100};
+    hsize_t v_dims[H5S_MAX_RANK], v_start[H5S_MAX_RANK], v_count[H5S_MAX_RANK];
+    hsize_t src_start[1], src_count[1] = {1};
+    int     wbuf[100], rbuf[100];
+    hid_t   file = H5I_INVALID_HID, dset = H5I_INVALID_HID;
+    hid_t   src_space = H5I_INVALID_HID, v_space = H5I_INVALID_HID;
+    hid_t   dcpl = H5I_INVALID_HID;
+
+    TESTING("virtual dataset with the maximum rank and many mappings");
+
+    h5_fixname(FILENAME[0], fapl, vfilename, sizeof vfilename);
+    h5_fixname(FILENAME[2], fapl, srcfilename, sizeof srcfilename);
+
+    for (int i = 0; i < 100; i++)
+        wbuf[i] = i;
+
+    /* Create the source dataset */
+    if ((src_space = H5Screate_simple(1, src_dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((file = H5Fcreate(srcfilename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(file, "src_dset", H5T_NATIVE_INT, src_space, H5P_DEFAULT, H5P_DEFAULT,
+                           H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file) < 0)
+        TEST_ERROR;
+
+    /* Create the virtual dataset, with a mapping for each element */
+    for (int i = 0; i < H5S_MAX_RANK; i++) {
+        v_dims[i]  = 1;
+        v_start[i] = 0;
+        v_count[i] = 1;
+    }
+    v_dims[H5S_MAX_RANK - 1] = 100;
+    if ((v_space = H5Screate_simple(H5S_MAX_RANK, v_dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    for (src_start[0] = 0; src_start[0] < 100; src_start[0]++) {
+        v_start[H5S_MAX_RANK - 1] = src_start[0];
+        if (H5Sselect_hyperslab(v_space, H5S_SELECT_SET, v_start, NULL, v_count, NULL) < 0)
+            TEST_ERROR;
+        if (H5Sselect_hyperslab(src_space, H5S_SELECT_SET, src_start, NULL, src_count, NULL) < 0)
+            TEST_ERROR;
+        if (H5Pset_virtual(dcpl, v_space, srcfilename, "src_dset", src_space) < 0)
+            TEST_ERROR;
+    }
+    if ((file = H5Fcreate(vfilename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(file, "v_dset", H5T_NATIVE_INT, v_space, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    if (H5Dwrite(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wbuf) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dopen2(file, "v_dset", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    memset(rbuf, 0, sizeof(rbuf));
+    if (H5Dread(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (memcmp(wbuf, rbuf, sizeof(wbuf)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+    if (H5Sclose(v_space) < 0)
+        TEST_ERROR;
+    if (H5Sclose(src_space) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dset);
+        H5Pclose(dcpl);
+        H5Sclose(v_space);
+        H5Sclose(src_space);
+        H5Fclose(file);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_max_rank_tree() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests datasets with virtual layout
@@ -13528,6 +13639,9 @@ main(void)
 
     /* Test releasing partially decoded VDS mappings when H5Pdecode fails */
     nerrors += test_decode_partial_virtual_layout();
+
+    /* Test a virtual dataset with the maximum rank */
+    nerrors += test_max_rank_tree(vds_fapl);
 
     /* Loop through all the combinations of low/high version bounds */
     for (low = H5F_LIBVER_EARLIEST; low < H5F_LIBVER_NBOUNDS; low++) {
