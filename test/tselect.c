@@ -16192,6 +16192,77 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_encode_offset(): Test encoding large coordinates in
+**      a selection with a negative offset.
+**
+****************************************************************/
+static void
+test_select_encode_offset(void)
+{
+    hid_t    sid, decoded_sid;                     /* Dataspace IDs */
+    hid_t    fapl;                                 /* File access property list ID */
+    hsize_t  dims[1]   = {(hsize_t)1 << 34};       /* Dataspace dimensions */
+    hsize_t  coord[1]  = {((hsize_t)1 << 33) + 5}; /* Start of selection */
+    hsize_t  count[1]  = {1};                      /* Hyperslab size */
+    hssize_t offset[1] = {-((hssize_t)1 << 33)};   /* Selection offset */
+    hsize_t  low_bounds[1], high_bounds[1];        /* Bounds of decoded selection */
+    void    *buf;                                  /* Encoding buffer */
+    size_t   buf_size;                             /* Size of encoding buffer */
+    int      use_points;                           /* Whether to select points */
+    herr_t   ret;                                  /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing encoding of a selection with an offset\n"));
+
+    /* Use the latest format, where the encoded size depends on the coordinates */
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+    CHECK(ret, FAIL, "H5Pset_libver_bounds");
+
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Soffset_simple(sid, offset);
+    CHECK(ret, FAIL, "H5Soffset_simple");
+
+    for (use_points = 0; use_points < 2; use_points++) {
+        if (use_points) {
+            ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, coord);
+            CHECK(ret, FAIL, "H5Sselect_elements");
+        }
+        else {
+            ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, coord, NULL, count, NULL);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        }
+
+        ret = H5Sencode2(sid, NULL, &buf_size, fapl);
+        CHECK(ret, FAIL, "H5Sencode2");
+        buf = malloc(buf_size);
+        CHECK_PTR(buf, "malloc");
+        ret = H5Sencode2(sid, buf, &buf_size, fapl);
+        CHECK(ret, FAIL, "H5Sencode2");
+
+        /* The offset isn't encoded */
+        decoded_sid = H5Sdecode(buf);
+        CHECK(decoded_sid, H5I_INVALID_HID, "H5Sdecode");
+        ret = H5Sget_select_bounds(decoded_sid, low_bounds, high_bounds);
+        CHECK(ret, FAIL, "H5Sget_select_bounds");
+        VERIFY(low_bounds[0], coord[0], "H5Sget_select_bounds");
+        VERIFY(high_bounds[0], coord[0], "H5Sget_select_bounds");
+
+        ret = H5Sclose(decoded_sid);
+        CHECK(ret, FAIL, "H5Sclose");
+        free(buf);
+    }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+} /* test_select_encode_offset() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16366,6 +16437,9 @@ test_select(void H5_ATTR_UNUSED *params)
     /* Test using selection offset on hyperslab in chunked dataset */
     test_select_hyper_chunk_offset();
     test_select_hyper_chunk_offset2();
+
+    /* Test encoding a selection with an offset */
+    test_select_encode_offset();
 
     /* Test selection bounds with & without offsets */
     test_select_bounds();
