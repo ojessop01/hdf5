@@ -102,6 +102,12 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed a crash after opening a file with a VOL connector plugin
+
+   If `H5Fopen()` could not open a file with the native VOL connector and found a plugin
+   that can, the file was treated as if it had been opened by the native connector. Any
+   use of the file ID then crashed.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source

@@ -737,10 +737,11 @@ done:
 static hid_t
 H5F__open_api_common(const char *filename, unsigned flags, hid_t fapl_id, void **token_ptr)
 {
-    void                 *new_file = NULL;             /* File struct for new file                 */
-    H5P_genplist_t       *plist;                       /* Property list pointer                    */
-    H5VL_connector_prop_t connector_prop;              /* Property for VOL connector ID & info     */
-    hid_t                 ret_value = H5I_INVALID_HID; /* Return value                             */
+    void                 *new_file = NULL;                    /* File struct for new file                 */
+    H5P_genplist_t       *plist;                              /* Property list pointer                    */
+    H5VL_connector_prop_t connector_prop;                     /* Property for VOL connector ID & info     */
+    H5VL_connector_t     *plugin_connector = NULL;            /* VOL connector plugin that opened the file */
+    hid_t                 ret_value        = H5I_INVALID_HID; /* Return value                             */
 
     FUNC_ENTER_PACKAGE
 
@@ -778,14 +779,18 @@ H5F__open_api_common(const char *filename, unsigned flags, hid_t fapl_id, void *
 
     /* Open the file through the VOL layer */
     if (NULL == (new_file = H5VL_file_open(connector_prop.connector, filename, flags, fapl_id,
-                                           H5P_DATASET_XFER_DEFAULT, token_ptr)))
+                                           H5P_DATASET_XFER_DEFAULT, token_ptr, &plugin_connector)))
         HGOTO_ERROR(H5E_FILE, H5E_CANTOPENFILE, H5I_INVALID_HID, "unable to open file");
 
     /* Get an ID for the file */
-    if ((ret_value = H5VL_register(H5I_FILE, new_file, connector_prop.connector, true)) < 0)
+    if ((ret_value = H5VL_register(H5I_FILE, new_file,
+                                   plugin_connector ? plugin_connector : connector_prop.connector, true)) < 0)
         HGOTO_ERROR(H5E_FILE, H5E_CANTREGISTER, H5I_INVALID_HID, "unable to register file handle");
 
 done:
+    if (plugin_connector && H5VL_conn_dec_rc(plugin_connector) < 0)
+        HDONE_ERROR(H5E_FILE, H5E_CANTDEC, H5I_INVALID_HID, "unable to release VOL connector");
+
     FUNC_LEAVE_NOAPI(ret_value)
 } /* end H5F__open_api_common() */
 

@@ -326,6 +326,51 @@ error:
 } /* end test_getters() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_open_file()
+ *
+ * Purpose:     Tests if a file that can't be opened with the native VOL
+ *              connector is opened with a plugin.
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_open_file(void)
+{
+    char  name[64];
+    hid_t file_id = H5I_INVALID_HID;
+
+    TESTING("opening a file with a VOL connector plugin");
+
+    /* The null VOL connector accepts this name, and doesn't need a file */
+    if ((file_id = H5Fopen("null_vol_file.h5", H5F_ACC_RDONLY, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5VLget_connector_name(file_id, name, sizeof(name)) < 0)
+        TEST_ERROR;
+    if (strcmp(name, NULL_VOL_CONNECTOR_NAME) != 0)
+        TEST_ERROR;
+    if (H5Fclose(file_id) < 0)
+        TEST_ERROR;
+
+    /* The connector should not be registered now */
+    if (H5VLis_connector_registered_by_name(NULL_VOL_CONNECTOR_NAME) != false)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Fclose(file_id);
+    }
+    H5E_END_TRY
+    return FAIL;
+
+} /* end test_open_file() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests VOL connector plugin operations
@@ -347,6 +392,7 @@ main(void)
     nerrors += test_registration_by_value() < 0 ? 1 : 0;
     nerrors += test_multiple_registration() < 0 ? 1 : 0;
     nerrors += test_getters() < 0 ? 1 : 0;
+    nerrors += test_open_file() < 0 ? 1 : 0;
 
     if (nerrors) {
         printf("***** %d VOL connector plugin TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
