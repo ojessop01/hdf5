@@ -50,6 +50,7 @@ unsigned test_accum_adjust(H5F_t *f);
 unsigned test_read_after(H5F_t *f);
 unsigned test_free(H5F_t *f);
 unsigned test_big(H5F_t *f);
+unsigned test_accum_overlap_max_size(H5F_t *f);
 unsigned test_random_write(H5F_t *f);
 unsigned test_swmr_write_big(bool newest_format);
 
@@ -131,6 +132,7 @@ main(void)
     nerrors += test_read_after(f);
     nerrors += test_free(f);
     nerrors += test_big(f);
+    nerrors += test_accum_overlap_max_size(f);
     nerrors += test_random_write(f);
 
     /* Pop API context */
@@ -1884,6 +1886,75 @@ error:
 
     return 1;
 } /* end test_big() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_accum_overlap_max_size
+ *
+ * Purpose:     Test writes that overlap the accumulator, when both together
+ *              are larger than the maximum size of the accumulator.
+ *
+ * Return:      Success: SUCCEED
+ *              Failure: FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+unsigned
+test_accum_overlap_max_size(H5F_t *f)
+{
+    const size_t size  = 700 * 1024; /* Size of each write */
+    const size_t shift = 600 * 1024; /* Distance between the writes */
+    uint8_t     *wbuf1 = NULL, *wbuf2 = NULL, *rbuf = NULL;
+
+    TESTING("overlapping write to full metadata accumulator");
+
+    if (NULL == (wbuf1 = (uint8_t *)malloc(size)))
+        TEST_ERROR;
+    if (NULL == (wbuf2 = (uint8_t *)malloc(size)))
+        TEST_ERROR;
+    if (NULL == (rbuf = (uint8_t *)malloc(shift + size)))
+        TEST_ERROR;
+    memset(wbuf1, 1, size);
+    memset(wbuf2, 2, size);
+
+    /* The second write overlaps the end of the first one, and then the beginning */
+    for (int i = 0; i < 2; i++) {
+        const size_t off1 = (0 == i) ? 0 : shift;
+        const size_t off2 = shift - off1;
+
+        if (accum_write(1024 + off1, size, wbuf1) < 0)
+            FAIL_STACK_ERROR;
+        if (accum_write(1024 + off2, size, wbuf2) < 0)
+            FAIL_STACK_ERROR;
+
+        /* Check the data with the accumulator, and then from the file */
+        for (int j = 0; j < 2; j++) {
+            memset(rbuf, 0, shift + size);
+            if (accum_read(1024, shift + size, rbuf) < 0)
+                FAIL_STACK_ERROR;
+            if (memcmp(rbuf + off2, wbuf2, size) != 0)
+                TEST_ERROR;
+            if (memcmp(rbuf + (0 == i ? 0 : size), wbuf1, shift) != 0)
+                TEST_ERROR;
+            if (accum_reset(f) < 0)
+                FAIL_STACK_ERROR;
+        }
+    }
+
+    PASSED();
+
+    free(wbuf1);
+    free(wbuf2);
+    free(rbuf);
+
+    return 0;
+
+error:
+    free(wbuf1);
+    free(wbuf2);
+    free(rbuf);
+
+    return 1;
+} /* test_accum_overlap_max_size */
 
 /*-------------------------------------------------------------------------
  * Function:    test_random_write

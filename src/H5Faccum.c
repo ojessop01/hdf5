@@ -474,9 +474,13 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                     /* Set the new size of the metadata accumulator */
                     accum->size += size;
                 } /* end if */
-                /* Check if the piece of metadata being written overlaps the metadata accumulator */
+                /* Check if the piece of metadata being written overlaps the metadata accumulator, and
+                 * the accumulator can be extended to hold both of them
+                 */
                 else if (H5_addr_defined(accum->loc) &&
-                         H5_addr_overlap(addr, size, accum->loc, accum->size)) {
+                         H5_addr_overlap(addr, size, accum->loc, accum->size) &&
+                         (MAX(addr + size, accum->loc + accum->size) - MIN(addr, accum->loc)) <=
+                             H5F_ACCUM_MAX_SIZE) {
                     size_t add_size; /* New size of the accumulator buffer */
 
                     /* Check if the new metadata is entirely within the current accumulator */
@@ -624,7 +628,9 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                         accum->dirty     = true;
                     } /* end else */
                 }     /* end if */
-                /* New piece of metadata doesn't adjoin or overlap the existing accumulator */
+                /* New piece of metadata doesn't adjoin or overlap the existing accumulator, or is too large
+                 * to add to it
+                 */
                 else {
                     /* Write out the existing metadata accumulator, with dispatch to driver */
                     if (accum->dirty) {

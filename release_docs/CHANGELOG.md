@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed a buffer overflow in the metadata accumulator
+
+   Writing metadata that overlapped the metadata accumulator could write outside of its
+   buffer if both together were larger than the maximum size of the accumulator (1 MiB).
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds
