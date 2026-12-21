@@ -16192,6 +16192,68 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_project_intersection_irregular(): Test projecting an
+**      intersection onto an irregular hyperslab selection.
+**
+****************************************************************/
+static void
+test_project_intersection_irregular(void)
+{
+    hid_t    src_sid, dst_sid, int_sid, proj_sid;          /* Dataspace IDs */
+    hsize_t  dims[2]      = {6, 6};                        /* Dataspace dimensions */
+    hsize_t  start[3][2]  = {{0, 0}, {0, 3}, {2, 0}};      /* Destination hyperslab starts */
+    hsize_t  count[3][2]  = {{2, 2}, {2, 2}, {1, 2}};      /* Destination hyperslab counts */
+    hsize_t  src_start[2] = {0, 0}, src_count[2] = {2, 5}; /* Source hyperslab */
+    hsize_t  int_start[2] = {0, 0}, int_count[2] = {2, 4}; /* Source intersection hyperslab */
+    hsize_t  low_bounds[2], high_bounds[2];                /* Selection bounds */
+    hssize_t npoints;                                      /* Number of elements selected */
+    unsigned u;                                            /* Local index variable */
+    herr_t   ret;                                          /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing projecting an intersection onto an irregular hyperslab\n"));
+
+    /* Select 10 elements: columns 0, 1, 3 and 4 of the first two rows, and two in the third row */
+    dst_sid = H5Screate_simple(2, dims, NULL);
+    CHECK(dst_sid, H5I_INVALID_HID, "H5Screate_simple");
+    for (u = 0; u < 3; u++) {
+        ret =
+            H5Sselect_hyperslab(dst_sid, u ? H5S_SELECT_OR : H5S_SELECT_SET, start[u], NULL, count[u], NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    }
+    src_sid = H5Screate_simple(2, dims, NULL);
+    CHECK(src_sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(src_sid, H5S_SELECT_SET, src_start, NULL, src_count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    int_sid = H5Screate_simple(2, dims, NULL);
+    CHECK(int_sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(int_sid, H5S_SELECT_SET, int_start, NULL, int_count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+    /* The intersection has 8 of the 10 source elements.  The fifth and the last aren't in it. */
+    proj_sid = H5Sselect_project_intersection(src_sid, dst_sid, int_sid);
+    CHECK(proj_sid, H5I_INVALID_HID, "H5Sselect_project_intersection");
+    npoints = H5Sget_select_npoints(proj_sid);
+    VERIFY(npoints, 8, "H5Sget_select_npoints");
+    ret = H5Sget_select_bounds(proj_sid, low_bounds, high_bounds);
+    CHECK(ret, FAIL, "H5Sget_select_bounds");
+    VERIFY(low_bounds[0], 0, "H5Sget_select_bounds");
+    VERIFY(low_bounds[1], 0, "H5Sget_select_bounds");
+    VERIFY(high_bounds[0], 2, "H5Sget_select_bounds");
+    VERIFY(high_bounds[1], 4, "H5Sget_select_bounds");
+
+    ret = H5Sclose(proj_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(int_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(src_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(dst_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_project_intersection_irregular() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16381,6 +16443,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test irregular selection I/O */
     test_irreg_io();
+
+    /* Test projecting an intersection onto an irregular hyperslab */
+    test_project_intersection_irregular();
 
     /* Test selection iterators */
     test_sel_iter();
