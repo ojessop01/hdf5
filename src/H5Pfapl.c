@@ -3792,7 +3792,7 @@ H5P__facc_file_image_info_cmp(const void *_info1, const void *_info2, size_t H5_
     if (info1->buffer == NULL && info2->buffer != NULL)
         HGOTO_DONE(1);
     if (info1->buffer != NULL && info2->buffer != NULL)
-        ret_value = memcmp(info1->buffer, info2->buffer, size);
+        ret_value = memcmp(info1->buffer, info2->buffer, info1->size);
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
