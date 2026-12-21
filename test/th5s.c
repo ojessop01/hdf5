@@ -3658,6 +3658,69 @@ test_versionbounds(void)
 
 /****************************************************************
 **
+**  test_h5s_extent_change_rank(): Test that point and hyperslab
+**      selections are reset when the rank of a dataspace changes.
+**
+****************************************************************/
+static void
+test_h5s_extent_change_rank(void)
+{
+    hid_t        sid1, sid2, sid3;               /* Dataspace IDs */
+    hsize_t      dims1[1] = {10};                /* 1-D dimensions */
+    hsize_t      dims4[4] = {2, 3, 4, 5};        /* 4-D dimensions */
+    hsize_t      coord[1] = {5};                 /* Point to select */
+    hsize_t      start[1] = {2}, count[1] = {3}; /* Hyperslab to select */
+    H5S_sel_type sel_type;                       /* Selection type */
+    int          use_copy, use_points;           /* Which functions to test */
+    herr_t       ret;                            /* Generic return value */
+
+    sid2 = H5Screate_simple(4, dims4, NULL);
+    CHECK(sid2, H5I_INVALID_HID, "H5Screate_simple");
+
+    for (use_copy = 0; use_copy < 2; use_copy++)
+        for (use_points = 0; use_points < 2; use_points++) {
+            sid1 = H5Screate_simple(1, dims1, NULL);
+            CHECK(sid1, H5I_INVALID_HID, "H5Screate_simple");
+
+            if (use_points) {
+                ret = H5Sselect_elements(sid1, H5S_SELECT_SET, (size_t)1, coord);
+                CHECK(ret, FAIL, "H5Sselect_elements");
+            }
+            else {
+                ret = H5Sselect_hyperslab(sid1, H5S_SELECT_SET, start, NULL, count, NULL);
+                CHECK(ret, FAIL, "H5Sselect_hyperslab");
+            }
+
+            /* Change the rank */
+            if (use_copy) {
+                ret = H5Sextent_copy(sid1, sid2);
+                CHECK(ret, FAIL, "H5Sextent_copy");
+            }
+            else {
+                ret = H5Sset_extent_simple(sid1, 4, dims4, NULL);
+                CHECK(ret, FAIL, "H5Sset_extent_simple");
+            }
+
+            sel_type = H5Sget_select_type(sid1);
+            VERIFY(sel_type, H5S_SEL_ALL, "H5Sget_select_type");
+            VERIFY(H5Sget_select_npoints(sid1), 2 * 3 * 4 * 5, "H5Sget_select_npoints");
+
+            /* Copying the dataspace also copies the selection */
+            sid3 = H5Scopy(sid1);
+            CHECK(sid3, H5I_INVALID_HID, "H5Scopy");
+
+            ret = H5Sclose(sid3);
+            CHECK(ret, FAIL, "H5Sclose");
+            ret = H5Sclose(sid1);
+            CHECK(ret, FAIL, "H5Sclose");
+        }
+
+    ret = H5Sclose(sid2);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_h5s_extent_change_rank() */
+
+/****************************************************************
+**
 **  test_h5s(): Main H5S (dataspace) testing routine.
 **
 ****************************************************************/
@@ -3712,6 +3775,9 @@ test_h5s(void H5_ATTR_UNUSED *params)
     test_h5s_bug6();         /* Test bug found in H5S__hyper_make_spans() */
     test_h5s_bug7();         /* Test bug found in H5S__hyper_new_span_info() */
     test_versionbounds();    /* Test version bounds with dataspace */
+
+    /* Test changing the rank of a dataspace with a selection */
+    test_h5s_extent_change_rank();
 } /* test_h5s() */
 
 /*-------------------------------------------------------------------------

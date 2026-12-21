@@ -142,6 +142,14 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed stale selections after changing the rank of a dataspace
+
+   When `H5Sset_extent_simple()` or `H5Sextent_copy()` changed the rank of a dataspace,
+   its point or hyperslab selection was kept even though it was made for the old rank, and
+   using the selection could read past the end of its coordinates. These selections are
+   now reset to "all" when the dataspace gets a different number of dimensions. Selections
+   are still kept when only the size of the dimensions changes.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
