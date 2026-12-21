@@ -16192,6 +16192,50 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_point_prepend(): Test retrieving points before and
+**      after prepending to a point selection.
+**
+****************************************************************/
+static void
+test_select_point_prepend(void)
+{
+    hid_t   sid;                  /* Dataspace ID */
+    hsize_t dims[1]   = {50};     /* Dataspace dimensions */
+    hsize_t coord1[2] = {10, 20}; /* First points selected */
+    hsize_t coord2[1] = {5};      /* Point to prepend */
+    hsize_t out[2]    = {0, 0};   /* Points retrieved */
+    herr_t  ret;                  /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing retrieving points after prepending\n"));
+
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)2, coord1);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+
+    /* Retrieve the first point only, so that the next call can continue after it */
+    ret = H5Sget_select_elem_pointlist(sid, (hsize_t)0, (hsize_t)1, out);
+    CHECK(ret, FAIL, "H5Sget_select_elem_pointlist");
+    VERIFY(out[0], coord1[0], "H5Sget_select_elem_pointlist");
+
+    ret = H5Sselect_elements(sid, H5S_SELECT_PREPEND, (size_t)1, coord2);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+
+    /* The first two points should now be the prepended one and the previous first one */
+    ret = H5Sget_select_elem_pointlist(sid, (hsize_t)1, (hsize_t)1, &out[1]);
+    CHECK(ret, FAIL, "H5Sget_select_elem_pointlist");
+    VERIFY(out[1], coord1[0], "H5Sget_select_elem_pointlist");
+    ret = H5Sget_select_elem_pointlist(sid, (hsize_t)0, (hsize_t)1, out);
+    CHECK(ret, FAIL, "H5Sget_select_elem_pointlist");
+    VERIFY(out[0], coord2[0], "H5Sget_select_elem_pointlist");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_point_prepend() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16362,6 +16406,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test scalar dataspaces in chunked datasets */
     test_select_scalar_chunk();
+
+    /* Test retrieving points after prepending to a point selection */
+    test_select_point_prepend();
 
     /* Test using selection offset on hyperslab in chunked dataset */
     test_select_hyper_chunk_offset();
