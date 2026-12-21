@@ -13468,6 +13468,80 @@ error:
 } /* end test_decode_partial_virtual_layout() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_set_virtual_error
+ *
+ * Purpose:     Tests that H5Pset_virtual() can still be used on a property
+ *              list after a call with an invalid source dataset name.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_set_virtual_error(void)
+{
+    /* Combinations of names that are already used in the property list and new ones */
+    const char *files[4] = {"file1", "file2", "file2", "file1"};
+    hsize_t     dims[1]  = {10};
+    hid_t       space    = H5I_INVALID_HID;
+    hid_t       dcpl     = H5I_INVALID_HID;
+    size_t      count    = 0;
+    char        name[16];
+    herr_t      ret;
+
+    TESTING("H5Pset_virtual() after an error");
+
+    if ((space = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_virtual(dcpl, space, "file1", "dset", space) < 0)
+        TEST_ERROR;
+
+    for (int i = 0; i < 4; i++) {
+        /* "%a" isn't a valid conversion specifier */
+        H5E_BEGIN_TRY
+        {
+            ret = H5Pset_virtual(dcpl, space, files[i], "dset%a", space);
+        }
+        H5E_END_TRY
+        if (ret >= 0)
+            TEST_ERROR;
+
+        /* Use the same file name in a valid mapping */
+        if (H5Pset_virtual(dcpl, space, files[i], "dset", space) < 0)
+            TEST_ERROR;
+        if (H5Pget_virtual_count(dcpl, &count) < 0)
+            TEST_ERROR;
+        if (count != (size_t)i + 2)
+            TEST_ERROR;
+        if (H5Pget_virtual_filename(dcpl, count - 1, name, sizeof(name)) < 0)
+            TEST_ERROR;
+        if (strcmp(name, files[i]) != 0)
+            TEST_ERROR;
+    }
+
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dcpl);
+        H5Sclose(space);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_set_virtual_error() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests datasets with virtual layout
@@ -13528,6 +13602,9 @@ main(void)
 
     /* Test releasing partially decoded VDS mappings when H5Pdecode fails */
     nerrors += test_decode_partial_virtual_layout();
+
+    /* Test H5Pset_virtual() after an error */
+    nerrors += test_set_virtual_error();
 
     /* Loop through all the combinations of low/high version bounds */
     for (low = H5F_LIBVER_EARLIEST; low < H5F_LIBVER_NBOUNDS; low++) {

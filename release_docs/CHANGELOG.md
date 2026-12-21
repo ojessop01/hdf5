@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed corruption of a property list after a failed call to `H5Pset_virtual()`
+
+   If `H5Pset_virtual()` failed, for example because of an invalid conversion specifier in
+   the source dataset name, the property list was left with references to freed memory.
+   Adding more mappings to the list or closing it could then crash.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds
