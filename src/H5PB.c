@@ -788,6 +788,10 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                 if (page_entry->addr >= addr + size)
                     break;
 
+                /* Go to the next page if the current one is not in the page buffer */
+                if (page_entry->addr > search_addr)
+                    continue;
+
                 assert(page_entry->addr == search_addr);
 
                 if (page_entry->is_dirty) {
