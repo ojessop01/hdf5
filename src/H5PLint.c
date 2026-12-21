@@ -550,11 +550,30 @@ H5PL__close(H5PL_HANDLE handle)
 herr_t
 H5PL_iterate(H5PL_iterate_type_t iter_type, H5PL_iterate_t iter_op, void *op_data)
 {
-    herr_t ret_value = H5_ITER_CONT;
+    unsigned type_mask = 0; /* Plugin types to iterate over */
+    herr_t   ret_value = H5_ITER_CONT;
 
     FUNC_ENTER_NOAPI(H5_ITER_ERROR)
 
-    ret_value = H5PL__path_table_iterate(iter_type, iter_op, op_data);
+    switch (iter_type) {
+        case H5PL_ITER_TYPE_FILTER:
+            type_mask = H5PL_FILTER_PLUGIN;
+            break;
+        case H5PL_ITER_TYPE_VOL:
+            type_mask = H5PL_VOL_PLUGIN;
+            break;
+        case H5PL_ITER_TYPE_VFD:
+            type_mask = H5PL_VFD_PLUGIN;
+            break;
+        case H5PL_ITER_TYPE_ALL:
+        default:
+            type_mask = H5PL_ALL_PLUGIN;
+            break;
+    }
+
+    /* Check if plugins can be loaded for this plugin type */
+    if (H5PL_plugin_control_mask_g & type_mask)
+        ret_value = H5PL__path_table_iterate(iter_type, iter_op, op_data);
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
