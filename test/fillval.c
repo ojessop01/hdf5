@@ -2674,6 +2674,66 @@ error:
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_fill_empty
+ *
+ * Purpose:     Tests H5Dfill() when no elements are selected.
+ *
+ * Return:      Success:    0
+ *              Failure:    1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_fill_empty(void)
+{
+    hsize_t     dims[1]    = {2};
+    int         int_fill   = 5;
+    int         int_buf[2] = {1, 2};
+    const char *str_fill   = "fill";
+    char       *str_buf[2] = {NULL, NULL};
+    hid_t       space_id   = H5I_INVALID_HID;
+    hid_t       str_id     = H5I_INVALID_HID;
+
+    TESTING("H5Dfill with an empty selection");
+
+    if ((space_id = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_none(space_id) < 0)
+        TEST_ERROR;
+    if ((str_id = H5Tcopy(H5T_C_S1)) < 0)
+        TEST_ERROR;
+    if (H5Tset_size(str_id, H5T_VARIABLE) < 0)
+        TEST_ERROR;
+
+    /* The buffers shouldn't change */
+    if (H5Dfill(&int_fill, H5T_NATIVE_INT, int_buf, H5T_NATIVE_INT, space_id) < 0)
+        TEST_ERROR;
+    if (int_buf[0] != 1 || int_buf[1] != 2)
+        TEST_ERROR;
+    if (H5Dfill(&str_fill, str_id, str_buf, str_id, space_id) < 0)
+        TEST_ERROR;
+    if (str_buf[0] != NULL || str_buf[1] != NULL)
+        TEST_ERROR;
+
+    if (H5Tclose(str_id) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(str_id);
+        H5Sclose(space_id);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:    Tests fill values
@@ -2717,6 +2777,7 @@ main(int argc, char *argv[])
     /* Property list tests */
     nerrors += test_getset();
     nerrors += test_getset_vl(fapl);
+    nerrors += test_fill_empty();
 
     /* Copy the file access property list */
     if ((fapl2 = H5Pcopy(fapl)) < 0)
