@@ -10520,6 +10520,77 @@ error:
 } /* end external_set_elink_cb() */
 
 /*-------------------------------------------------------------------------
+ * Function:    copy_absolute_path
+ *
+ * Purpose:     Test copying an object to an absolute path, with a group as the
+ *              destination location that has a link with the same name
+ *
+ * Return:      Success:        0
+ *              Failure:        -1
+ *-------------------------------------------------------------------------
+ */
+static int
+copy_absolute_path(hid_t fapl)
+{
+    hid_t file_id  = H5I_INVALID_HID;
+    hid_t group_id = H5I_INVALID_HID;
+    hid_t obj_id   = H5I_INVALID_HID;
+    char  filename[NAME_BUF_SIZE];
+
+    TESTING("copying to absolute path from a group");
+
+    h5_fixname(FILENAME[0], fapl, filename, sizeof filename);
+    if ((file_id = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((obj_id = H5Gcreate2(file_id, "/src", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Gclose(obj_id) < 0)
+        TEST_ERROR;
+    if ((group_id = H5Gcreate2(file_id, "/group", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    /* This is not the destination */
+    if ((obj_id = H5Gcreate2(group_id, "dst", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Gclose(obj_id) < 0)
+        TEST_ERROR;
+
+    if (H5Ocopy(file_id, "/src", group_id, "/dst", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (H5Lexists(file_id, "/dst", H5P_DEFAULT) != true)
+        TEST_ERROR;
+
+    /* The destination exists now */
+    H5E_BEGIN_TRY
+    {
+        obj_id =
+            H5Ocopy(file_id, "/src", group_id, "/dst", H5P_DEFAULT, H5P_DEFAULT) < 0 ? H5I_INVALID_HID : 0;
+    }
+    H5E_END_TRY
+    if (obj_id != H5I_INVALID_HID)
+        TEST_ERROR;
+
+    if (H5Gclose(group_id) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file_id) < 0)
+        TEST_ERROR;
+    h5_delete_test_file(FILENAME[0], fapl);
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Gclose(obj_id);
+        H5Gclose(group_id);
+        H5Fclose(file_id);
+    }
+    H5E_END_TRY
+    return FAIL;
+} /* end copy_absolute_path() */
+
+/*-------------------------------------------------------------------------
  * Function:    external_reset_register
  *
  * Purpose:     Check that external links are registered after the library
@@ -23898,6 +23969,8 @@ main(void)
         nerrors += open_by_idx_old(fapl) < 0 ? 1 : 0;
         nerrors += object_info_old(fapl) < 0 ? 1 : 0;
         nerrors += group_info_old(fapl) < 0 ? 1 : 0;
+
+        nerrors += copy_absolute_path(fapl) < 0 ? 1 : 0;
 
         if (minimize_dset_oh) {
             if (H5Pclose(dcpl_g) < 0)
