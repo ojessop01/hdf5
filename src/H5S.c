@@ -580,6 +580,10 @@ H5S_extent_copy(H5S_t *dst, const H5S_t *src)
     assert(dst);
     assert(src);
 
+    /* Copying a dataspace's extent onto itself changes nothing */
+    if (dst == src)
+        HGOTO_DONE(SUCCEED);
+
     /* Copy extent */
     if (H5S__extent_copy_real(&(dst->extent), &(src->extent), true) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy extent");
