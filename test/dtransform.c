@@ -312,6 +312,82 @@ const int transformData[ROWS][COLS] = {{36, 31, 25, 19, 13, 7, 1, 5, 11, 16, 22,
         }                                                                                                    \
     } while (0)
 
+/* Tests using a data transform again after it has failed */
+static int
+test_reuse_after_error(hid_t file_id)
+{
+    hsize_t dims[1]  = {4};
+    int     buf[4]   = {1, 2, 3, 4};
+    char    str[4]   = {'a', 'b', 'c', 'd'};
+    int     out[4]   = {0, 0, 0, 0};
+    hid_t   space_id = H5I_INVALID_HID;
+    hid_t   dset_id  = H5I_INVALID_HID;
+    hid_t   str_id   = H5I_INVALID_HID;
+    hid_t   dxpl_id  = H5I_INVALID_HID;
+    herr_t  ret;
+
+    TESTING("reusing a data transform after an error");
+
+    if ((space_id = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dset_id = H5Dcreate2(file_id, "reuse_int", H5T_NATIVE_INT, space_id, H5P_DEFAULT, H5P_DEFAULT,
+                              H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((str_id =
+             H5Dcreate2(file_id, "reuse_str", H5T_C_S1, space_id, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    /* Use x twice, so that the library makes copies of the data */
+    if ((dxpl_id = H5Pcreate(H5P_DATASET_XFER)) < 0)
+        TEST_ERROR;
+    if (H5Pset_data_transform(dxpl_id, "(x+1)*(x+2)") < 0)
+        TEST_ERROR;
+
+    if (H5Dwrite(dset_id, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl_id, buf) < 0)
+        TEST_ERROR;
+
+    /* Strings can't be transformed */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Dwrite(str_id, H5T_C_S1, H5S_ALL, H5S_ALL, dxpl_id, str);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    /* The transform should still work */
+    if (H5Dwrite(dset_id, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl_id, buf) < 0)
+        TEST_ERROR;
+    if (H5Dread(dset_id, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, out) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 4; i++)
+        if (out[i] != (buf[i] + 1) * (buf[i] + 2))
+            TEST_ERROR;
+
+    if (H5Pclose(dxpl_id) < 0)
+        TEST_ERROR;
+    if (H5Dclose(str_id) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset_id) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dxpl_id);
+        H5Dclose(str_id);
+        H5Dclose(dset_id);
+        H5Sclose(space_id);
+    }
+    H5E_END_TRY
+    return -1;
+}
+
 int
 main(void)
 {
@@ -365,6 +441,8 @@ main(void)
         if (init_test(file_id) < 0)
             TEST_ERROR;
         if (test_set() < 0)
+            TEST_ERROR;
+        if (test_reuse_after_error(file_id) < 0)
             TEST_ERROR;
         TEST_TYPE_CONTIG(dxpl_id_utrans_inv, char, H5T_NATIVE_CHAR, "char", transformData, 0);
         TEST_TYPE_CONTIG(dxpl_id_utrans_inv, unsigned char, H5T_NATIVE_UCHAR, "uchar", transformData, 0);
