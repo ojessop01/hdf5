@@ -2653,9 +2653,6 @@ H5VL_pass_through_request_wait(void *obj, uint64_t timeout, H5VL_request_status_
 
     ret_value = H5VLrequest_wait(o->under_object, o->under_vol_id, timeout, status);
 
-    if (ret_value >= 0 && *status != H5VL_REQUEST_STATUS_IN_PROGRESS)
-        H5VL_pass_through_free_obj(o);
-
     return ret_value;
 } /* end H5VL_pass_through_request_wait() */
 
@@ -2713,9 +2710,6 @@ H5VL_pass_through_request_cancel(void *obj, H5VL_request_status_t *status)
 #endif
 
     ret_value = H5VLrequest_cancel(o->under_object, o->under_vol_id, status);
-
-    if (ret_value >= 0)
-        H5VL_pass_through_free_obj(o);
 
     return ret_value;
 } /* end H5VL_pass_through_request_cancel() */
