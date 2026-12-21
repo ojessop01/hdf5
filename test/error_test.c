@@ -224,6 +224,17 @@ init_error(void)
     if (strcmp(msg, ERR_MIN_SUBROUTINE_MSG) != 0)
         TEST_ERROR;
 
+    /* With a size of zero, nothing should be written before the buffer */
+    strcpy(msg, "abc");
+    if (cls_size != H5Eget_class_name(ERR_CLS, msg + 2, 0))
+        TEST_ERROR;
+    if (strcmp(msg, "abc") != 0)
+        TEST_ERROR;
+    if (msg_size != H5Eget_msg(ERR_MIN_SUBROUTINE, &msg_type, msg + 2, 0) + 1)
+        TEST_ERROR;
+    if (strcmp(msg, "abc") != 0)
+        TEST_ERROR;
+
     /* Register another class for later testing. */
     if ((ERR_CLS2 = H5Eregister_class(ERR_CLS2_NAME, PROG2_NAME, PROG_VERS)) < 0)
         TEST_ERROR;
