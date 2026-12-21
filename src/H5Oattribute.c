@@ -1113,6 +1113,14 @@ H5O__attr_rename(const H5O_loc_t *loc, const char *old_name, const char *new_nam
 
     /* Check for attributes stored densely */
     if (H5_addr_defined(ainfo.fheap_addr)) {
+        bool exists = false; /* Whether "new name" exists already */
+
+        /* Check if "new name" exists already */
+        if (H5A__dense_exists(loc->file, &ainfo, new_name, &exists) < 0)
+            HGOTO_ERROR(H5E_ATTR, H5E_BADITER, FAIL, "error checking for existence of attribute");
+        if (exists)
+            HGOTO_ERROR(H5E_ATTR, H5E_EXISTS, FAIL, "attribute with new name already exists");
+
         /* Rename the attribute data in dense storage */
         if (H5A__dense_rename(loc->file, &ainfo, old_name, new_name) < 0)
             HGOTO_ERROR(H5E_ATTR, H5E_CANTUPDATE, FAIL, "error updating attribute");
