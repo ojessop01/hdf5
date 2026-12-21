@@ -799,7 +799,7 @@ H5T__conv_i_f_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
         /* Check if the exponent is too big */
         expo_max = (hsize_t)(pow(2.0, (double)dst_atomic.u.f.esize) - 1);
 
-        if (expo > expo_max) {                     /* overflows */
+        if (expo >= expo_max) {                    /* overflows */
             if (conv_ctx->u.conv.cb_struct.func) { /* user's exception handler */
                 /* Reverse back source order */
                 H5T__reverse_order(src_rev, s, src_p);

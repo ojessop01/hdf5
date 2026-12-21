@@ -102,6 +102,13 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed NaN results when converting large integers to floating point
+
+   Converting an integer that is slightly too large for the floating-point type, such as
+   100000 for a 16-bit float, gave NaN instead of infinity when the conversion was done in
+   software, and the conversion exception callback was not called. These integers are now
+   handled in the same way as larger ones.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
