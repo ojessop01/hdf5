@@ -10834,6 +10834,89 @@ run_fp_int_conv(const char *name)
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_subnormal_rounding
+ *
+ * Purpose:     Tests that software conversions to a smaller floating-point
+ *              or complex type correctly round subnormal results, including
+ *              when the result becomes the smallest normal value.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_subnormal_rounding(void)
+{
+    double src[48];
+    float  dst[NELMTS(src)];
+    double buf[NELMTS(src)];
+    hid_t  src_id = H5I_INVALID_HID;
+    hid_t  dst_id = H5I_INVALID_HID;
+    hid_t  out_id = H5I_INVALID_HID;
+
+    TESTING("rounding of subnormal floating-point values");
+
+    /* Powers of two up to the smallest normal value, minus and plus 1/4 of the smallest subnormal
+     * value.  Both should round to the power of two. */
+    for (int i = 0; i < 24; i++) {
+        src[2 * i]     = ldexp(ldexp(1.0, i) - 0.25, -149);
+        src[2 * i + 1] = ldexp(ldexp(1.0, i) + 0.25, -149);
+    }
+
+    for (int is_complex = 0; is_complex < 2; is_complex++) {
+        size_t nelmts = is_complex ? NELMTS(src) / 2 : NELMTS(src);
+
+        /* Use a byte order that has no hardware conversion on most machines */
+        if ((src_id = is_complex ? H5Tcomplex_create(H5T_NATIVE_DOUBLE) : H5Tcopy(H5T_NATIVE_DOUBLE)) < 0)
+            TEST_ERROR;
+        if ((dst_id = is_complex ? H5Tcomplex_create(H5T_IEEE_F32BE) : H5Tcopy(H5T_IEEE_F32BE)) < 0)
+            TEST_ERROR;
+        if ((out_id = is_complex ? H5Tcomplex_create(H5T_NATIVE_FLOAT) : H5Tcopy(H5T_NATIVE_FLOAT)) < 0)
+            TEST_ERROR;
+
+        memcpy(buf, src, sizeof(src));
+        if (H5Tconvert(src_id, dst_id, nelmts, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        if (H5Tconvert(dst_id, out_id, nelmts, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        memcpy(dst, buf, sizeof(dst));
+
+        for (int i = 0; i < (int)NELMTS(src); i++) {
+            float expected = ldexpf(1.0F, i / 2 - 149);
+
+            if (memcmp(&dst[i], &expected, sizeof(float)) != 0) {
+                H5_FAILED();
+                printf("    %g was converted to %g instead of %g\n", src[i], (double)dst[i],
+                       (double)expected);
+                goto error;
+            }
+        }
+
+        if (H5Tclose(src_id) < 0)
+            TEST_ERROR;
+        if (H5Tclose(dst_id) < 0)
+            TEST_ERROR;
+        if (H5Tclose(out_id) < 0)
+            TEST_ERROR;
+    }
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src_id);
+        H5Tclose(dst_id);
+        H5Tclose(out_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the data type(integer and floating-point number).
@@ -10897,6 +10980,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test rounding of subnormal values */
+    nerrors += (unsigned long)test_subnormal_rounding();
 
     /*----------------------------------------------------------------------
      * Software tests

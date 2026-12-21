@@ -91,6 +91,14 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed rounding of subnormal values in floating-point conversions
+
+   When a floating-point value was converted in software to a smaller type, such as from
+   native double to big-endian float on a little-endian machine, and the result was
+   subnormal, the library could return half of the correct value. This happened when
+   rounding up carried over all of the mantissa bits. Conversions between complex number
+   types had the same problem.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds
