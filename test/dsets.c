@@ -17519,6 +17519,11 @@ test_h5s_plist(void)
 
     H5E_BEGIN_TRY
     {
+        /* H5S_PLIST for file dataspace, without a selection in the property list */
+        ret = H5Dread(dset_id, H5T_NATIVE_INT, H5S_BLOCK, H5S_PLIST, H5P_DEFAULT, buf);
+        if (ret == SUCCEED)
+            TEST_ERROR;
+
         /* H5S_PLIST for memory dataspace */
         ret = H5Dwrite(dset_id, H5T_NATIVE_INT, H5S_PLIST, H5S_ALL, H5P_DEFAULT, buf);
     }
