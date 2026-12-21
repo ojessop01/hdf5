@@ -1006,7 +1006,7 @@ H5T__conv_f_i_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
                 }
                 else if (specval_type == H5T_CONV_FLOAT_SPECVAL_NEGINF) {
                     if (H5T_SGN_2 == dst_atomic.u.i.sign)
-                        H5T__bit_set(d, dst_atomic.prec - 1, (size_t)1, true);
+                        H5T__bit_set(d, dst_atomic.offset + dst_atomic.prec - 1, (size_t)1, true);
                 }
             }
             else if (except_ret == H5T_CONV_HANDLED) {
