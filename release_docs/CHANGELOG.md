@@ -167,6 +167,12 @@ Fixes GitHub issue #6757.
 
    The number of source mappings in a virtual dataset's layout is read from the file and was used to size the mapping list without being checked. A corrupted file could declare a count large enough to overflow the allocation size, so a small buffer was allocated while the library still read and wrote the full number of entries, writing past the end of the buffer when the dataset was opened. The library now rejects a mapping count that would overflow the allocation or that is larger than the global heap block holding the mappings. `H5Pdecode()` likewise rejects an encoded dataset creation property list whose virtual mapping count would overflow, and no longer leaks the partially decoded mappings when decoding fails.
 
+### Fixed `H5Sselect_project_intersection()` with unordered points
+
+   `H5Sselect_project_intersection()` crashed or returned the wrong selection if the
+   source intersection was a point selection with points that were not in increasing
+   order, or with the same point more than once.
+
 ### Fixed conversion of small negative floating-point values to signed integers
 
    The software floating-point to integer conversion, used for example for big-endian
