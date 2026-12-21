@@ -162,6 +162,7 @@ static int splitter_compare_expected_data(hid_t file_id, const struct splitter_d
 static int run_splitter_test(const struct splitter_dataset_def *data, bool ignore_wo_errors,
                              bool provide_logfile_path, const hid_t sub_fapl_ids[2]);
 static int splitter_RO_test(const struct splitter_dataset_def *data, hid_t child_fapl_id);
+static int splitter_no_wo_file_test(const struct splitter_dataset_def *data, hid_t child_fapl_id);
 static int splitter_tentative_open_test(hid_t child_fapl_id);
 static int file_exists(const char *filename, hid_t fapl_id);
 
@@ -2994,6 +2995,76 @@ done:
 } /* end splitter_compare_expected_data() */
 
 /*-------------------------------------------------------------------------
+ * Function:    splitter_no_wo_file_test
+ *
+ * Purpose:     Verify that a file can be created and written if the W/O
+ *              file can't be opened and W/O errors are ignored.
+ *
+ * Return:      Success:  0
+ *              Failure: -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+splitter_no_wo_file_test(const struct splitter_dataset_def *data, hid_t child_fapl_id)
+{
+    char                        filename_rw[H5FD_SPLITTER_PATH_MAX + 1];
+    H5FD_splitter_vfd_config_t *vfd_config = NULL;
+    hid_t                       fapl_id    = H5I_INVALID_HID;
+    hid_t                       file_id    = H5I_INVALID_HID;
+    int                         ret_value  = 0;
+
+    if (NULL == (vfd_config = calloc(1, sizeof(H5FD_splitter_vfd_config_t))))
+        SPLITTER_TEST_FAULT("memory allocation for vfd_config struct failed");
+
+    vfd_config->magic          = H5FD_SPLITTER_MAGIC;
+    vfd_config->version        = H5FD_CURR_SPLITTER_VFD_CONFIG_VERSION;
+    vfd_config->ignore_wo_errs = true;
+    vfd_config->rw_fapl_id     = child_fapl_id;
+    vfd_config->wo_fapl_id     = child_fapl_id;
+
+    if (splitter_prepare_file_paths(vfd_config, filename_rw) < 0)
+        SPLITTER_TEST_FAULT("can't prepare file paths\n");
+
+    /* Use a directory that doesn't exist for the W/O file */
+    strcpy(vfd_config->wo_path, "splitter_no_dir/splitter_wo_file.h5");
+
+    if ((fapl_id = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        SPLITTER_TEST_FAULT("can't create FAPL ID\n");
+    if (H5Pset_fapl_splitter(fapl_id, vfd_config) < 0)
+        SPLITTER_TEST_FAULT("can't set splitter FAPL\n");
+
+    /* Create the file, and check it without the splitter driver */
+    if (splitter_create_single_file_at(filename_rw, fapl_id, data) < 0)
+        SPLITTER_TEST_FAULT("can't write R/W file\n");
+    if ((file_id = H5Fopen(filename_rw, H5F_ACC_RDONLY, child_fapl_id)) < 0)
+        SPLITTER_TEST_FAULT("can't open R/W file\n");
+    if (splitter_compare_expected_data(file_id, data) < 0)
+        SPLITTER_TEST_FAULT("data mismatch in R/W file\n");
+
+    if (H5Fclose(file_id) < 0)
+        SPLITTER_TEST_FAULT("can't close file\n");
+    file_id = H5I_INVALID_HID;
+    if (H5Pclose(fapl_id) < 0)
+        SPLITTER_TEST_FAULT("can't close FAPL ID\n");
+    fapl_id = H5I_INVALID_HID;
+
+done:
+    if (ret_value < 0) {
+        H5E_BEGIN_TRY
+        {
+            H5Fclose(file_id);
+            H5Pclose(fapl_id);
+        }
+        H5E_END_TRY
+    }
+
+    free(vfd_config);
+
+    return ret_value;
+} /* end splitter_no_wo_file_test() */
+
+/*-------------------------------------------------------------------------
  * Function:    splitter_tentative_open_test()
  *
  * Purpose:     Verifies Splitter behavior with "tentative" H5F_open.
@@ -3394,6 +3465,12 @@ test_splitter(void)
     /* Test opening of files when the W/O channel does not exist.
      */
     if (splitter_tentative_open_test(child_fapl_id) < 0) {
+        TEST_ERROR;
+    }
+
+    /* Test file creation if the W/O channel can't be opened.
+     */
+    if (splitter_no_wo_file_test(&data, child_fapl_id) < 0) {
         TEST_ERROR;
     }
 
