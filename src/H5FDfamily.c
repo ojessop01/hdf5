@@ -1137,7 +1137,7 @@ H5FD__family_get_handle(H5FD_t *_file, hid_t fapl, void **file_handle)
     if (H5P_get(plist, H5F_ACS_FAMILY_OFFSET_NAME, &offset) < 0)
         HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "can't get offset for family driver");
 
-    if (offset > (file->memb_size * file->nmembs))
+    if (offset >= (file->memb_size * file->nmembs))
         HGOTO_ERROR(H5E_VFL, H5E_BADID, FAIL, "offset is bigger than file size");
     memb = (int)(offset / file->memb_size);
 

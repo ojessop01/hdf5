@@ -5867,6 +5867,77 @@ error:
 } /* end test_selection_io() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_family_handle_offset
+ *
+ * Purpose:     Tests H5Fget_vfd_handle() with offsets at the end of the
+ *              last member file.
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_family_handle_offset(void)
+{
+    char   filename[1024];
+    hid_t  file        = H5I_INVALID_HID;
+    hid_t  fapl_id     = H5I_INVALID_HID;
+    hid_t  access_fapl = H5I_INVALID_HID;
+    int   *fhandle     = NULL;
+    herr_t ret;
+
+    TESTING("FAMILY file driver handles at the end of the file");
+
+    if ((fapl_id = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_fapl_family(fapl_id, (hsize_t)4096, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    h5_fixname(FILENAME[2], fapl_id, filename, sizeof(filename));
+
+    /* An empty file has a single member */
+    if ((file = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id)) < 0)
+        TEST_ERROR;
+
+    if ((access_fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_family_offset(access_fapl, (hsize_t)4095) < 0)
+        TEST_ERROR;
+    if (H5Fget_vfd_handle(file, access_fapl, (void **)&fhandle) < 0)
+        TEST_ERROR;
+    if (H5Pset_family_offset(access_fapl, (hsize_t)4096) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        ret = H5Fget_vfd_handle(file, access_fapl, (void **)&fhandle);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    if (H5Pclose(access_fapl) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file) < 0)
+        TEST_ERROR;
+    h5_delete_test_file(FILENAME[2], fapl_id);
+    if (H5Pclose(fapl_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(access_fapl);
+        H5Fclose(file);
+        H5Pclose(fapl_id);
+    }
+    H5E_END_TRY
+
+    return FAIL;
+} /* end test_family_handle_offset() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests the basic features of Virtual File Drivers
@@ -5905,6 +5976,7 @@ main(void)
     nerrors += test_family() < 0 ? 1 : 0;
     nerrors += test_family_compat() < 0 ? 1 : 0;
     nerrors += test_family_member_fapl() < 0 ? 1 : 0;
+    nerrors += test_family_handle_offset() < 0 ? 1 : 0;
     nerrors += test_multi() < 0 ? 1 : 0;
     nerrors += test_multi_compat() < 0 ? 1 : 0;
     nerrors += test_log() < 0 ? 1 : 0;
