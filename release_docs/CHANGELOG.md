@@ -102,6 +102,13 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed corrupted coordinates when encoding a selection with a negative offset
+
+   `H5Sencode2()` could store the coordinates of a point or hyperslab selection with too
+   few bytes when a negative offset had been set with `H5Soffset_simple()`, so the decoded
+   selection had different coordinates. The size is now chosen from the coordinates that
+   are stored.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source

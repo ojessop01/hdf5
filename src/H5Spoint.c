@@ -1058,23 +1058,21 @@ done:
 static herr_t
 H5S__point_get_version_enc_size(const H5S_t *space, uint32_t *version, uint8_t *enc_size)
 {
-    bool         count_up_version = false;   /* Whether number of points exceed H5S_UINT32_MAX */
-    bool         bound_up_version = false;   /* Whether high bounds exceed H5S_UINT32_MAX */
-    H5F_libver_t low_bound;                  /* The 'low' bound of library format versions */
-    H5F_libver_t high_bound;                 /* The 'high' bound of library format versions */
-    uint32_t     tmp_version;                /* Local temporary version */
-    hsize_t      bounds_start[H5S_MAX_RANK]; /* Starting coordinate of bounding box */
-    hsize_t      bounds_end[H5S_MAX_RANK];   /* Opposite coordinate of bounding box */
-    hsize_t      max_size = 0;               /* Maximum selection size */
-    unsigned     u;                          /* Local index variable */
-    herr_t       ret_value = SUCCEED;        /* Return value */
+    bool           count_up_version = false; /* Whether number of points exceed H5S_UINT32_MAX */
+    bool           bound_up_version = false; /* Whether high bounds exceed H5S_UINT32_MAX */
+    H5F_libver_t   low_bound;                /* The 'low' bound of library format versions */
+    H5F_libver_t   high_bound;               /* The 'high' bound of library format versions */
+    uint32_t       tmp_version;              /* Local temporary version */
+    const hsize_t *bounds_end;               /* Opposite coordinate of bounding box */
+    hsize_t        max_size = 0;             /* Maximum selection size */
+    unsigned       u;                        /* Local index variable */
+    herr_t         ret_value = SUCCEED;      /* Return value */
 
     FUNC_ENTER_PACKAGE
 
-    /* Get bounding box for the selection */
-    memset(bounds_end, 0, sizeof(bounds_end));
-    if (H5S__point_bounds(space, bounds_start, bounds_end) < 0)
-        HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
+    /* Get the high bounds of the points, without the selection offset, as it isn't
+     * applied to the encoded points */
+    bounds_end = space->select.sel_info.pnt_lst->high_bounds;
 
     /* Determine whether number of points or high bounds exceeds (2^32 - 1) */
     if (space->select.num_elem > H5S_UINT32_MAX)

@@ -3594,26 +3594,31 @@ H5S__hyper_get_enc_size_real(hsize_t max_size)
 static herr_t
 H5S__hyper_get_version_enc_size(H5S_t *space, hsize_t block_count, uint32_t *version, uint8_t *enc_size)
 {
-    hsize_t      bounds_start[H5S_MAX_RANK]; /* Starting coordinate of bounding box */
-    hsize_t      bounds_end[H5S_MAX_RANK];   /* Opposite coordinate of bounding box */
-    bool         count_up_version = false;   /* Whether number of blocks exceed H5S_UINT32_MAX */
-    bool         bound_up_version = false;   /* Whether high bounds exceed H5S_UINT32_MAX */
-    H5F_libver_t low_bound;                  /* The 'low' bound of library format versions */
-    H5F_libver_t high_bound;                 /* The 'high' bound of library format versions */
-    htri_t       is_regular;                 /* A regular hyperslab or not */
-    uint32_t     tmp_version;                /* Local temporary version */
-    unsigned     u;                          /* Local index variable */
-    herr_t       ret_value = SUCCEED;        /* Return value */
+    hsize_t      bounds_end[H5S_MAX_RANK]; /* Opposite coordinate of bounding box */
+    bool         count_up_version = false; /* Whether number of blocks exceed H5S_UINT32_MAX */
+    bool         bound_up_version = false; /* Whether high bounds exceed H5S_UINT32_MAX */
+    H5F_libver_t low_bound;                /* The 'low' bound of library format versions */
+    H5F_libver_t high_bound;               /* The 'high' bound of library format versions */
+    htri_t       is_regular;               /* A regular hyperslab or not */
+    uint32_t     tmp_version;              /* Local temporary version */
+    unsigned     u;                        /* Local index variable */
+    herr_t       ret_value = SUCCEED;      /* Return value */
 
     FUNC_ENTER_PACKAGE
 
-    /* Get bounding box for the selection */
+    /* Get the high bounds of the selection, without the selection offset, as it isn't
+     * applied to the encoded blocks */
     memset(bounds_end, 0, sizeof(bounds_end));
 
-    if (space->select.sel_info.hslab->unlim_dim < 0) /* ! H5S_UNLIMITED */
-        /* Get bounding box for the selection */
-        if (H5S__hyper_bounds(space, bounds_start, bounds_end) < 0)
-            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
+    if (space->select.sel_info.hslab->unlim_dim < 0) { /* ! H5S_UNLIMITED */
+        const hsize_t *high_bounds;                    /* High bounds of the selection */
+
+        if (space->select.sel_info.hslab->diminfo_valid == H5S_DIMINFO_VALID_YES)
+            high_bounds = space->select.sel_info.hslab->diminfo.high_bounds;
+        else
+            high_bounds = space->select.sel_info.hslab->span_lst->high_bounds;
+        H5MM_memcpy(bounds_end, high_bounds, space->extent.rank * sizeof(hsize_t));
+    } /* end if */
 
     /* Determine whether the number of blocks or the high bounds in the selection exceed (2^32 - 1) */
     if (block_count > H5S_UINT32_MAX)
