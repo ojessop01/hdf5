@@ -326,6 +326,55 @@ error:
 } /* end test_getters() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_temporary_name()
+ *
+ * Purpose:     Tests if a VOL connector that was loaded by name can be
+ *              found again after the string with the name was freed. This
+ *              must be the first test, so that the plugin isn't loaded yet.
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_temporary_name(void)
+{
+    char *name   = NULL;
+    hid_t vol_id = H5I_INVALID_HID;
+
+    TESTING("VOL registration with a temporary name");
+
+    for (int i = 0; i < 2; i++) {
+        if (NULL == (name = strdup(NULL_VOL_CONNECTOR_NAME)))
+            TEST_ERROR;
+        if ((vol_id = H5VLregister_connector_by_name(name, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+
+        /* Overwrite the name before it's freed */
+        memset(name, 'x', strlen(name));
+        free(name);
+        name = NULL;
+
+        if (H5VLunregister_connector(vol_id) < 0)
+            TEST_ERROR;
+        vol_id = H5I_INVALID_HID;
+    }
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    free(name);
+    H5E_BEGIN_TRY
+    {
+        H5VLunregister_connector(vol_id);
+    }
+    H5E_END_TRY
+    return FAIL;
+
+} /* end test_temporary_name() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests VOL connector plugin operations
@@ -343,6 +392,7 @@ main(void)
 
     puts("Testing VOL connector plugin functionality.");
 
+    nerrors += test_temporary_name() < 0 ? 1 : 0;
     nerrors += test_registration_by_name() < 0 ? 1 : 0;
     nerrors += test_registration_by_value() < 0 ? 1 : 0;
     nerrors += test_multiple_registration() < 0 ? 1 : 0;

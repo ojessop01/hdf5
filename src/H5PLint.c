@@ -463,6 +463,13 @@ H5PL__open(const char *path, H5PL_type_t type, const H5PL_key_t *key, bool *succ
                 if (plugin_type)
                     *plugin_type = H5PL_TYPE_VOL;
                 *plugin_info = cls;
+
+                /* Use the plugin's name for the cache, since the caller may free the one in the key */
+                if (H5VL_GET_CONNECTOR_BY_NAME == key->vol.kind) {
+                    tmp_key.vol.kind   = H5VL_GET_CONNECTOR_BY_NAME;
+                    tmp_key.vol.u.name = ((const H5VL_class_t *)cls)->name;
+                    key                = &tmp_key;
+                }
             }
 
             break;
@@ -491,6 +498,13 @@ H5PL__open(const char *path, H5PL_type_t type, const H5PL_key_t *key, bool *succ
                 if (plugin_type)
                     *plugin_type = H5PL_TYPE_VFD;
                 *plugin_info = cls;
+
+                /* Use the plugin's name for the cache, since the caller may free the one in the key */
+                if (H5FD_GET_DRIVER_BY_NAME == key->vfd.kind) {
+                    tmp_key.vfd.kind   = H5FD_GET_DRIVER_BY_NAME;
+                    tmp_key.vfd.u.name = ((const H5FD_class_t *)cls)->name;
+                    key                = &tmp_key;
+                }
             }
 
             break;
