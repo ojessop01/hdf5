@@ -10520,6 +10520,9 @@ H5S_combine_hyperslab(const H5S_t *old_space, H5S_seloper_t op, const hsize_t st
                     if (NULL != old_space->select.sel_info.hslab->span_lst)
                         (*new_space)->select.sel_info.hslab->span_lst = H5S__hyper_copy_span(
                             old_space->select.sel_info.hslab->span_lst, old_space->extent.rank);
+                    else if (H5S__hyper_generate_spans(*new_space) < 0)
+                        HGOTO_ERROR(H5E_DATASPACE, H5E_UNINITIALIZED, FAIL,
+                                    "dataspace does not have span tree");
                     if (H5S__hyper_add_disjoint_spans(*new_space, new_spans) < 0)
                         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINSERT, FAIL, "can't append hyperslabs");
 
@@ -10547,10 +10550,8 @@ H5S_combine_hyperslab(const H5S_t *old_space, H5S_seloper_t op, const hsize_t st
                                          old_space->select.sel_info.hslab->span_lst, old_space->extent.rank)))
                             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "unable to copy dataspace");
                     } /* end if */
-                    else {
-                        if (H5S_select_none((*new_space)) < 0)
-                            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
-                    } /* end else */
+                    /* Without a span tree, the selection is a regular hyperslab, whose
+                     * dimension info has already been copied */
                     break;
 
                 case H5S_SELECT_NOTA:

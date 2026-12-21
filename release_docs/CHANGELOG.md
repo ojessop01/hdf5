@@ -142,6 +142,13 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed `H5Scombine_hyperslab()` for hyperslabs that do not overlap
+
+   When the existing selection was a regular hyperslab that did not overlap the new one,
+   `H5Scombine_hyperslab()` crashed for `H5S_SELECT_OR` and `H5S_SELECT_XOR`, and returned
+   an empty selection for `H5S_SELECT_NOTB`. It now gives the same result as
+   `H5Sselect_hyperslab()`.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
