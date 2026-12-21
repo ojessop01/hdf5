@@ -21108,6 +21108,155 @@ filter_error(unsigned int flags, size_t H5_ATTR_UNUSED cd_nelmts,
     return nbytes;
 } /* end filter_non_threadsafe() */
 
+#ifdef H5_HAVE_FILTER_DEFLATE
+/* Conversion exception callback for test_threaded_read_error(), makes the conversion fail */
+static H5T_conv_ret_t
+threaded_read_error_cb(H5T_conv_except_t H5_ATTR_UNUSED except_type, hid_t H5_ATTR_UNUSED src_id,
+                       hid_t H5_ATTR_UNUSED dst_id, void H5_ATTR_UNUSED *src_buf,
+                       void H5_ATTR_UNUSED *dst_buf, void H5_ATTR_UNUSED *op_data)
+{
+    return H5T_CONV_ABORT;
+}
+#endif /* H5_HAVE_FILTER_DEFLATE */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_threaded_read_error
+ *
+ * Purpose:     Tests reading chunks after a threaded read of them failed.
+ *
+ * Return:      Success:    0
+ *              Failure:    -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_threaded_read_error(void)
+{
+#ifdef H5_HAVE_FILTER_DEFLATE
+    char    filename[FILENAME_BUF_SIZE];
+    hid_t   file = H5I_INVALID_HID, space = H5I_INVALID_HID, mspace = H5I_INVALID_HID;
+    hid_t   dset = H5I_INVALID_HID, dcpl = H5I_INVALID_HID, dxpl = H5I_INVALID_HID;
+    hsize_t dims[1]  = {2048};
+    hsize_t chunk[1] = {1024};
+    hsize_t start[1] = {1}, count[1] = {2046};
+    float   fill = 1.0e30F; /* Too large to convert to int */
+    float   wbuf[1024], rbuf[1024];
+    int     int_buf[2046];
+    int     i;
+    herr_t  ret;
+#endif /* H5_HAVE_FILTER_DEFLATE */
+
+    TESTING("reading chunks after an error in a threaded read");
+
+#ifdef H5_HAVE_FILTER_DEFLATE
+    h5_fixname(FILENAME[1], H5P_DEFAULT, filename, sizeof filename);
+
+    if (H5TSset_internal_threads(4) < 0)
+        TEST_ERROR;
+
+    /* Create a dataset with two chunks, and only write the first one */
+    for (i = 0; i < 1024; i++)
+        wbuf[i] = (float)i;
+    if ((file = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((space = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, chunk) < 0)
+        TEST_ERROR;
+    if (H5Pset_deflate(dcpl, 6) < 0)
+        TEST_ERROR;
+    if (H5Pset_fill_value(dcpl, H5T_NATIVE_FLOAT, &fill) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(file, "dset", H5T_NATIVE_FLOAT, space, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((mspace = H5Screate_simple(1, chunk, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(space, H5S_SELECT_SET, &(hsize_t){0}, NULL, chunk, NULL) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(dset, H5T_NATIVE_FLOAT, mspace, space, H5P_DEFAULT, wbuf) < 0)
+        TEST_ERROR;
+
+    /* Reopen the dataset to empty the chunk cache */
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dopen2(file, "dset", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+
+    /* Converting the fill value for the second chunk fails, after the first chunk was prepared for
+     * reading in a thread */
+    if ((dxpl = H5Pcreate(H5P_DATASET_XFER)) < 0)
+        TEST_ERROR;
+    if (H5Pset_type_conv_cb(dxpl, threaded_read_error_cb, NULL) < 0)
+        TEST_ERROR;
+    if (H5Sclose(mspace) < 0)
+        TEST_ERROR;
+    if ((mspace = H5Screate_simple(1, count, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(space, H5S_SELECT_SET, start, NULL, count, NULL) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        ret = H5Dread(dset, H5T_NATIVE_INT, mspace, space, dxpl, int_buf);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    /* The first chunk can still be read */
+    if (H5Sclose(mspace) < 0)
+        TEST_ERROR;
+    if ((mspace = H5Screate_simple(1, chunk, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(space, H5S_SELECT_SET, &(hsize_t){0}, NULL, chunk, NULL) < 0)
+        TEST_ERROR;
+    if (H5Dread(dset, H5T_NATIVE_FLOAT, mspace, space, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (memcmp(wbuf, rbuf, sizeof(wbuf)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dxpl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+    if (H5Sclose(mspace) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file) < 0)
+        TEST_ERROR;
+    if (H5TSset_internal_threads(0) < 0)
+        TEST_ERROR;
+
+    PASSED();
+#else  /* H5_HAVE_FILTER_DEFLATE */
+    SKIPPED();
+    puts("    Deflate filter not enabled");
+#endif /* H5_HAVE_FILTER_DEFLATE */
+
+    return SUCCEED;
+
+#ifdef H5_HAVE_FILTER_DEFLATE
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dset);
+        H5Pclose(dxpl);
+        H5Pclose(dcpl);
+        H5Sclose(mspace);
+        H5Sclose(space);
+        H5Fclose(file);
+        H5TSset_internal_threads(0);
+    }
+    H5E_END_TRY
+
+    return FAIL;
+#endif /* H5_HAVE_FILTER_DEFLATE */
+} /* end test_threaded_read_error() */
+
 /*-------------------------------------------------------------------------
  * Function:    test_threaded_filters
  *
@@ -22882,6 +23031,7 @@ main(void)
     nerrors += (test_h5s_plist() < 0 ? 1 : 0);
 #ifdef H5_HAVE_THREADS
     nerrors += (test_threaded_chunks() < 0 ? 1 : 0);
+    nerrors += (test_threaded_read_error() < 0 ? 1 : 0);
     if (driver_readwrite_no_h5_calls) {
         nerrors += (test_threaded_filters() < 0 ? 1 : 0);
     }
