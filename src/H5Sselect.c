@@ -2273,7 +2273,21 @@ H5S_select_construct_projection(H5S_t *base_space, H5S_t **new_space_ptr, unsign
     /* return the buffer adjustment amount if required */
     if (buf_adj != NULL) {
         if (new_space_rank < base_space_rank) {
-            *buf_adj = (ptrdiff_t)(projected_space_element_offset * element_size);
+            hssize_t adj = (hssize_t)projected_space_element_offset; /* Adjustment, in elements */
+
+            /* Add the selection offset in the dimensions that aren't in the new space */
+            if (base_space->select.offset_changed) {
+                hssize_t dim_size = 1; /* Number of elements for each step in a dimension */
+                unsigned u;            /* Local index variable */
+
+                for (u = base_space_rank; u > 0; u--) {
+                    if (u <= base_space_rank - new_space_rank)
+                        adj += base_space->select.offset[u - 1] * dim_size;
+                    dim_size *= (hssize_t)base_space_dims[u - 1];
+                } /* end for */
+            }     /* end if */
+
+            *buf_adj = (ptrdiff_t)adj * (ptrdiff_t)element_size;
         }
         else
             /* No adjustment necessary */
