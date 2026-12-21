@@ -16192,6 +16192,67 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_intersect_block_offset(): Test block intersection
+**      for selections with an offset.
+**
+****************************************************************/
+static void
+test_select_intersect_block_offset(void)
+{
+    hid_t    sid;                                              /* Dataspace ID */
+    hsize_t  dims[1]  = {30};                                  /* Dataspace dimensions */
+    hsize_t  coord[2] = {12, 17};                              /* Points to select */
+    hsize_t  start[1] = {12}, stride[1] = {5}, count[1] = {2}; /* Equivalent hyperslab */
+    hssize_t offset[1];                                        /* Selection offset */
+    hsize_t  block_start[1], block_end[1];                     /* Block to intersect */
+    htri_t   status;                                           /* Intersection status */
+    int      use_points;                                       /* Whether to select points */
+    herr_t   ret;                                              /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing intersection of blocks with a selection that has an offset\n"));
+
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    for (use_points = 0; use_points < 2; use_points++) {
+        if (use_points) {
+            ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)2, coord);
+            CHECK(ret, FAIL, "H5Sselect_elements");
+        }
+        else {
+            ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, stride, count, NULL);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        }
+
+        /* Elements 12 and 17 are selected, moved by -10, -9, ... 10.  Check the blocks at the
+         * first element, between the elements, and from the start to the second element. */
+        for (offset[0] = -10; offset[0] <= 10; offset[0]++) {
+            ret = H5Soffset_simple(sid, offset);
+            CHECK(ret, FAIL, "H5Soffset_simple");
+
+            block_start[0] = block_end[0] = (hsize_t)(12 + offset[0]);
+            status                        = H5Sselect_intersect_block(sid, block_start, block_end);
+            VERIFY(status, true, "H5Sselect_intersect_block");
+
+            block_start[0] = (hsize_t)(13 + offset[0]);
+            block_end[0]   = (hsize_t)(16 + offset[0]);
+            status         = H5Sselect_intersect_block(sid, block_start, block_end);
+            VERIFY(status, false, "H5Sselect_intersect_block");
+
+            block_start[0] = 0;
+            block_end[0]   = (hsize_t)(17 + offset[0]);
+            status         = H5Sselect_intersect_block(sid, block_start, block_end);
+            VERIFY(status, true, "H5Sselect_intersect_block");
+        }
+    }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_intersect_block_offset() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16387,6 +16448,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test selection intersection with block  */
     test_select_intersect_block();
+
+    /* Test selection intersection with block, with a selection offset */
+    test_select_intersect_block_offset();
 
     /* Test reading of 1-d disjoint file space to 1-d single block memory space */
     test_hyper_io_1d();

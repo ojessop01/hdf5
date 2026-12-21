@@ -1946,7 +1946,9 @@ done:
 htri_t
 H5S_select_intersect_block(H5S_t *space, const hsize_t *start, const hsize_t *end)
 {
-    htri_t ret_value = true; /* Return value */
+    hsize_t adj_start[H5S_MAX_RANK]; /* Start of block, without the selection offset */
+    hsize_t adj_end[H5S_MAX_RANK];   /* End of block, without the selection offset */
+    htri_t  ret_value = true;        /* Return value */
 
     FUNC_ENTER_NOAPI(FAIL)
 
@@ -1970,7 +1972,18 @@ H5S_select_intersect_block(H5S_t *space, const hsize_t *start, const hsize_t *en
             /* If selection bounds & block don't overlap, can leave now */
             if (!H5_RANGE_OVERLAP(low[u], high[u], start[u], end[u]))
                 HGOTO_DONE(false);
-    } /* end if */
+
+        /* The bounds include the selection offset, but the selection type's intersect
+         * routine doesn't, so subtract it from the part of the block within the bounds */
+        if (space->select.offset_changed) {
+            for (u = 0; u < space->extent.rank; u++) {
+                adj_start[u] = (hsize_t)((hssize_t)MAX(start[u], low[u]) - space->select.offset[u]);
+                adj_end[u]   = (hsize_t)((hssize_t)MIN(end[u], high[u]) - space->select.offset[u]);
+            } /* end for */
+            start = adj_start;
+            end   = adj_end;
+        } /* end if */
+    }     /* end if */
 
     /* Call selection type's intersect routine */
     if ((ret_value = (*space->select.type->intersect_block)(space, start, end)) < 0)
