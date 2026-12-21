@@ -142,6 +142,11 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed a use-after-free of connector and driver names in the plugin cache
+
+   After a VOL connector or VFD plugin was loaded by name, later searches for plugins used
+   the application's string with the name, even if it had been freed.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
