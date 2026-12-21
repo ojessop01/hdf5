@@ -589,6 +589,23 @@ H5R__equal(const H5R_ref_priv_t *ref1, const H5R_ref_priv_t *ref2)
         case H5R_DATASET_REGION2:
             if ((ret_value = H5S_extent_equal(ref1->info.reg.space, ref2->info.reg.space)) < 0)
                 HGOTO_ERROR(H5E_REFERENCE, H5E_CANTCOMPARE, FAIL, "cannot compare dataspace extents");
+            if (!ret_value)
+                HGOTO_DONE(false);
+
+            /* Compare the selections, which can have the same shape at different positions */
+            if ((ret_value = H5S_select_shape_same(ref1->info.reg.space, ref2->info.reg.space)) < 0)
+                HGOTO_ERROR(H5E_REFERENCE, H5E_CANTCOMPARE, FAIL, "cannot compare dataspace selections");
+            if (ret_value && H5S_GET_SELECT_NPOINTS(ref1->info.reg.space) > 0) {
+                hsize_t start1[H5S_MAX_RANK], end1[H5S_MAX_RANK];
+                hsize_t start2[H5S_MAX_RANK], end2[H5S_MAX_RANK];
+                size_t  bounds_size = H5S_GET_EXTENT_NDIMS(ref1->info.reg.space) * sizeof(hsize_t);
+
+                if (H5S_SELECT_BOUNDS(ref1->info.reg.space, start1, end1) < 0 ||
+                    H5S_SELECT_BOUNDS(ref2->info.reg.space, start2, end2) < 0)
+                    HGOTO_ERROR(H5E_REFERENCE, H5E_CANTGET, FAIL, "can't get selection bounds");
+                ret_value =
+                    (0 == memcmp(start1, start2, bounds_size) && 0 == memcmp(end1, end2, bounds_size));
+            }
             break;
         case H5R_ATTR:
             assert(ref1->info.attr.name && ref2->info.attr.name);
