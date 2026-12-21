@@ -47,7 +47,7 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
     size_t         olap;            /*num overlapping elements    */
     size_t         half_size;       /*1/2 of total size for swapping*/
     uint8_t       *s, *sp, *d, *dp; /*source and dest traversal ptrs*/
-    uint8_t        dbuf[256] = {0}; /*temp destination buffer    */
+    uint8_t       *dbuf = NULL;     /*temp destination buffer    */
     size_t         msb_pad_offset;  /*offset for dest MSB padding    */
     size_t         i;
     uint8_t       *src_rev = NULL;      /*order-reversed source buffer  */
@@ -104,6 +104,10 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
                 dp        = (uint8_t *)buf + (nelmts - 1) * dst->shared->size;
                 direction = -1;
             }
+
+            /* Allocate space for the temporary destination buffer */
+            if (NULL == (dbuf = H5MM_calloc(dst->shared->size)))
+                HGOTO_ERROR(H5E_DATATYPE, H5E_CANTALLOC, FAIL, "unable to allocate temporary buffer");
 
             /* Allocate space for order-reversed source buffer */
             if (conv_ctx->u.conv.cb_struct.func)
@@ -272,6 +276,7 @@ H5T__conv_b_b(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata, const H5T_
     } /* end switch */
 
 done:
+    H5MM_xfree(dbuf);
     if (src_rev)
         H5MM_free(src_rev);
     FUNC_LEAVE_NOAPI(ret_value)

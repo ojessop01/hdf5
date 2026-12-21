@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed a stack buffer overflow when converting large bitfields
+
+   Converting a bitfield datatype larger than 256 bytes to another bitfield datatype wrote
+   past the end of a buffer on the stack. The buffer now has the size of the datatype.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

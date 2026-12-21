@@ -14367,6 +14367,66 @@ error:
 #undef VERTNAME
 
 /*-------------------------------------------------------------------------
+ * Function:    test_conv_bitfield_large
+ *
+ * Purpose:     Tests conversions of a bitfield with many bytes.
+ *
+ * Return:      Success:    0
+ *
+ *              Failure:    number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_conv_bitfield_large(void)
+{
+    unsigned char buf[1000];
+    hid_t         src_id = H5I_INVALID_HID;
+    hid_t         dst_id = H5I_INVALID_HID;
+
+    TESTING("conversions of large bitfields");
+
+    if ((src_id = H5Tcopy(H5T_STD_B8LE)) < 0)
+        TEST_ERROR;
+    if (H5Tset_precision(src_id, 8 * sizeof(buf)) < 0)
+        TEST_ERROR;
+    if ((dst_id = H5Tcopy(src_id)) < 0)
+        TEST_ERROR;
+
+    /* Leave out the most significant byte, so that the general conversion function is used */
+    if (H5Tset_precision(dst_id, 8 * (sizeof(buf) - 1)) < 0)
+        TEST_ERROR;
+
+    for (size_t i = 0; i < sizeof(buf); i++)
+        buf[i] = (unsigned char)(i % 255 + 1);
+    if (H5Tconvert(src_id, dst_id, 1, buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    for (size_t i = 0; i < sizeof(buf) - 1; i++)
+        if (buf[i] != (unsigned char)(i % 255 + 1))
+            TEST_ERROR;
+    if (buf[sizeof(buf) - 1] != 0)
+        TEST_ERROR;
+
+    if (H5Tclose(src_id) < 0)
+        TEST_ERROR;
+    if (H5Tclose(dst_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src_id);
+        H5Tclose(dst_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the datatype interface.
@@ -14461,6 +14521,7 @@ main(void)
     nerrors += test_conv_enum_1();
     nerrors += test_conv_enum_2();
     nerrors += test_conv_bitfield();
+    nerrors += test_conv_bitfield_large();
     nerrors += test_bitfield_funcs();
     nerrors += test_opaque();
     nerrors += test_set_order();
