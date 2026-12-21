@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed truncation of 64-bit properties in `H5Pencode2()`
+
+   `H5Pencode2()` encoded only 32 bits of `uint64_t` properties, such as the flags set
+   with `H5Pset_relax_file_integrity_checks()`. On big-endian machines those flags were
+   always lost. All 64 bits are now encoded.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
