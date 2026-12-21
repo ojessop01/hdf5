@@ -159,6 +159,13 @@ documented.
 
 Fixes GitHub issue #6757.
 
+### Fixed the state of a dataspace after `H5Sset_extent_none()`
+
+   A dataspace changed to a null dataspace with `H5Sset_extent_none()` became a scalar
+   dataspace when it was encoded or stored in a file, and `H5Sget_select_npoints()` still
+   returned the previous number of elements for an "all" selection. It now behaves like a
+   dataspace created with `H5Screate(H5S_NULL)`.
+
 ### Fixed a heap buffer overflow when reading a corrupted version 2 B-tree node
 
    The record count for a version 2 B-tree node is read from the file and was not checked against the node's capacity. A corrupted file could declare more records than a node can hold, causing reads past the end of the node image. The library now rejects such a node when it is loaded.

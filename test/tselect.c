@@ -16004,6 +16004,8 @@ test_h5s_set_extent_none(void)
     hsize_t     out_dims;
     hsize_t     out_maxdims;
     hssize_t    out_points;
+    void       *buf      = NULL;
+    size_t      buf_size = 0;
     htri_t      equal;
     herr_t      ret;
 
@@ -16028,6 +16030,27 @@ test_h5s_set_extent_none(void)
     VERIFY(out_rank, 0, "H5Sget_simple_extent_ndims");
     out_points = H5Sget_simple_extent_npoints(sid);
     VERIFY(out_points, 0, "H5Sget_simple_extent_npoints");
+
+    /* No elements should be selected
+     */
+    out_points = H5Sget_select_npoints(sid);
+    VERIFY(out_points, 0, "H5Sget_select_npoints");
+
+    /* The dataspace should still be null after encoding and decoding it
+     */
+    ret = H5Sencode2(sid, NULL, &buf_size, H5P_DEFAULT);
+    CHECK(ret, FAIL, "H5Sencode2");
+    buf = malloc(buf_size);
+    CHECK_PTR(buf, "malloc");
+    ret = H5Sencode2(sid, buf, &buf_size, H5P_DEFAULT);
+    CHECK(ret, FAIL, "H5Sencode2");
+    dst_sid = H5Sdecode(buf);
+    CHECK(dst_sid, H5I_INVALID_HID, "H5Sdecode");
+    cls = H5Sget_simple_extent_type(dst_sid);
+    VERIFY(cls, H5S_NULL, "H5Sget_simple_extent_type");
+    ret = H5Sclose(dst_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    free(buf);
 
     /* Check that copying the new (non-)extent works.
      */
