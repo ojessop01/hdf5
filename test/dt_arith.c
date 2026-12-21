@@ -10834,6 +10834,67 @@ run_fp_int_conv(const char *name)
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_fp_int_inf_offset
+ *
+ * Purpose:     Tests conversions from infinity to a signed integer with a
+ *              bit offset.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_fp_int_inf_offset(void)
+{
+    const float   src[]      = {(float)INFINITY, -(float)INFINITY, 5.0F, -5.0F};
+    const int     expected[] = {32767, -32768, 5, -5};
+    int           dst[NELMTS(src)];
+    unsigned char buf[NELMTS(src) * MAX(sizeof(float), sizeof(int))];
+    hid_t         int_id = H5I_INVALID_HID;
+
+    TESTING("infinity -> integer conversions with a bit offset");
+
+    /* 16-bit integer in the middle of 32 bits */
+    if ((int_id = H5Tcopy(H5T_STD_I32LE)) < 0)
+        TEST_ERROR;
+    if (H5Tset_precision(int_id, 16) < 0)
+        TEST_ERROR;
+    if (H5Tset_offset(int_id, 8) < 0)
+        TEST_ERROR;
+
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, src, sizeof(src));
+    if (H5Tconvert(H5T_NATIVE_FLOAT, int_id, NELMTS(src), buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (H5Tconvert(int_id, H5T_NATIVE_INT, NELMTS(src), buf, NULL, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    memcpy(dst, buf, sizeof(dst));
+
+    for (size_t i = 0; i < NELMTS(src); i++)
+        if (dst[i] != expected[i]) {
+            H5_FAILED();
+            printf("    %g was converted to %d instead of %d\n", (double)src[i], dst[i], expected[i]);
+            goto error;
+        }
+
+    if (H5Tclose(int_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(int_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the data type(integer and floating-point number).
@@ -10897,6 +10958,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test infinity-integer conversions with a bit offset */
+    nerrors += (unsigned long)test_fp_int_inf_offset();
 
     /*----------------------------------------------------------------------
      * Software tests

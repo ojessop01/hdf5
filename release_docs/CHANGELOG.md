@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed conversion of negative infinity to integers with a bit offset
+
+   Converting negative infinity to a signed integer type with a bit offset, set with
+   `H5Tset_offset()`, set the wrong bit and gave a wrong value. It now gives the minimum
+   value of the integer type, as it does without an offset.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
