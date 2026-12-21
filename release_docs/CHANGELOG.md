@@ -129,6 +129,11 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed removal of errors in `H5Epause_stack()` and `H5Eresume_stack()`
+
+   Calling `H5Epause_stack()` or `H5Eresume_stack()` for the default error stack removed
+   the errors that were already on it.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
