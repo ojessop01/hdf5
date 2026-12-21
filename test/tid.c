@@ -1713,6 +1713,57 @@ test_appropriate_ids(void)
     return 0;
 }
 
+/* Callback that counts the calls, and returns a positive value for the ID that is passed to it */
+typedef struct {
+    hid_t    stop_id;
+    unsigned count;
+} iterate_ret_udata_t;
+
+static herr_t
+iterate_ret_cb(hid_t id, void *_udata)
+{
+    iterate_ret_udata_t *udata = (iterate_ret_udata_t *)_udata;
+
+    udata->count++;
+
+    return id == udata->stop_id ? 42 : 0;
+}
+
+/* Test the return value of H5Iiterate */
+static int
+test_iterate_return(void)
+{
+    iterate_ret_udata_t udata;
+    H5I_type_t          type;    /* New ID type */
+    hid_t               id = -1; /* ID to stop at */
+    herr_t              ret;
+
+    type = H5Iregister_type2(0, free_wrapper);
+    CHECK(type, H5I_BADID, "H5Iregister_type2");
+    for (int i = 0; i < 3; i++) {
+        id = H5Iregister(type, malloc(sizeof(int)));
+        CHECK(id, H5I_INVALID_HID, "H5Iregister");
+    }
+
+    /* Stop at one of the IDs */
+    udata.stop_id = id;
+    udata.count   = 0;
+    ret           = H5Iiterate(type, iterate_ret_cb, &udata);
+    VERIFY(ret, 42, "H5Iiterate");
+
+    /* Iterate over all of them */
+    udata.stop_id = H5I_INVALID_HID;
+    udata.count   = 0;
+    ret           = H5Iiterate(type, iterate_ret_cb, &udata);
+    VERIFY(ret, 0, "H5Iiterate");
+    VERIFY(udata.count, 3, "H5Iiterate");
+
+    ret = H5Idestroy_type(type);
+    CHECK(ret, FAIL, "H5Idestroy_type");
+
+    return 0;
+}
+
 void
 test_ids(void H5_ATTR_UNUSED *params)
 {
@@ -1739,4 +1790,6 @@ test_ids(void H5_ATTR_UNUSED *params)
         TestErrPrintf("Future ID test failed\n");
     if (test_appropriate_ids() < 0)
         TestErrPrintf("Detection of inappropriate ID test failed\n");
+    if (test_iterate_return() < 0)
+        TestErrPrintf("H5Iiterate return value test failed\n");
 }
