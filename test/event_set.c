@@ -708,6 +708,116 @@ error:
     return 1;
 }
 
+/* A request for the connector below. The status is returned by the "wait" callback. */
+typedef struct {
+    H5VL_request_status_t status;
+} test_request_t;
+
+static herr_t
+test_request_wait(void *req, uint64_t H5_ATTR_UNUSED timeout, H5VL_request_status_t *status)
+{
+    *status = ((test_request_t *)req)->status;
+
+    return SUCCEED;
+}
+
+static herr_t
+test_request_specific(void H5_ATTR_UNUSED *req, H5VL_request_specific_args_t *args)
+{
+    if (H5VL_REQUEST_GET_ERR_STACK == args->op_type) {
+        if ((args->args.get_err_stack.err_stack_id = H5Ecreate_stack()) < 0)
+            return FAIL;
+    }
+    else if (H5VL_REQUEST_GET_EXEC_TIME == args->op_type) {
+        *args->args.get_exec_time.exec_ts   = 0;
+        *args->args.get_exec_time.exec_time = 0;
+    }
+
+    return SUCCEED;
+}
+
+static herr_t
+test_request_free(void *req)
+{
+    free(req);
+
+    return SUCCEED;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_es_insert_failed
+ *
+ * Purpose:     Tests getting information about a failed operation that was
+ *              added with H5ESinsert_request.
+ *
+ * Return:      Success:    0
+ *              Failure:    1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_es_insert_failed(void)
+{
+    H5VL_class_t    vol_class;                      /* Connector class */
+    hid_t           connector_id = H5I_INVALID_HID; /* Connector ID */
+    hid_t           es_id        = H5I_INVALID_HID; /* Event set ID */
+    test_request_t *req          = NULL;            /* Request */
+    H5ES_err_info_t err_info;                       /* Information about failed operation */
+    size_t          num_cleared;                    /* Number of failed operations removed */
+    size_t          num_in_progress;                /* Number of operations in progress */
+    bool            op_failed;                      /* Whether an operation failed */
+
+    TESTING("error information for inserted request");
+
+    memset(&vol_class, 0, sizeof(vol_class));
+    vol_class.version              = H5VL_VERSION;
+    vol_class.value                = (H5VL_class_value_t)510;
+    vol_class.name                 = "test_request_vol";
+    vol_class.cap_flags            = H5VL_CAP_FLAG_ASYNC;
+    vol_class.request_cls.wait     = test_request_wait;
+    vol_class.request_cls.specific = test_request_specific;
+    vol_class.request_cls.free     = test_request_free;
+    if ((connector_id = H5VLregister_connector(&vol_class, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((es_id = H5EScreate()) < 0)
+        TEST_ERROR;
+    if (NULL == (req = (test_request_t *)malloc(sizeof(test_request_t))))
+        TEST_ERROR;
+    req->status = H5VL_REQUEST_STATUS_FAIL;
+    if (H5ESinsert_request(es_id, connector_id, req) < 0)
+        TEST_ERROR;
+    if (H5ESwait(es_id, H5ES_WAIT_FOREVER, &num_in_progress, &op_failed) < 0)
+        TEST_ERROR;
+    if (!op_failed)
+        TEST_ERROR;
+
+    if (H5ESget_err_info(es_id, 1, &err_info, &num_cleared) < 0)
+        TEST_ERROR;
+    if (num_cleared != 1)
+        TEST_ERROR;
+    if (err_info.api_name || err_info.api_args || err_info.app_file_name || err_info.app_func_name)
+        TEST_ERROR;
+    if (H5ESfree_err_info(1, &err_info) < 0)
+        TEST_ERROR;
+
+    if (H5ESclose(es_id) < 0)
+        TEST_ERROR;
+    if (H5VLunregister_connector(connector_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5ESclose(es_id);
+        H5VLunregister_connector(connector_id);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_es_insert_failed() */
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -738,6 +848,7 @@ main(void)
     nerrors += test_es_create();
     nerrors += test_es_none();
     nerrors += test_es_get_requests();
+    nerrors += test_es_insert_failed();
 
     /* Unregister dummy connectors */
     for (i = 0; i < EVENT_SET_NUM_CONNECTOR_IDS; i++)
