@@ -11962,6 +11962,85 @@ test_attr_delete_last_dense(hid_t fcpl, hid_t fapl)
 
 /****************************************************************
 **
+**  test_attr_shared_short_name(): Test renaming an attribute that is
+**      stored as a shared message to a name that is too short for it to
+**      be shared.
+**
+****************************************************************/
+static void
+test_attr_shared_short_name(void)
+{
+    hid_t       fid, fcpl, fapl, gid, sid, aid; /* IDs */
+    const char *old_name = "a name that is long enough for the attribute to be shared 1";
+    const char *new_name = "a";
+    int         wdata = 7, rdata = 0; /* Attribute value */
+    herr_t      ret;                  /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing renaming shared attributes to a short name\n"));
+
+    /* Create a file with an attribute that is shared by two groups */
+    fcpl = H5Pcreate(H5P_FILE_CREATE);
+    CHECK(fcpl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_shared_mesg_nindexes(fcpl, 1);
+    CHECK(ret, FAIL, "H5Pset_shared_mesg_nindexes");
+    ret = H5Pset_shared_mesg_index(fcpl, 0, H5O_SHMESG_ATTR_FLAG, 60);
+    CHECK(ret, FAIL, "H5Pset_shared_mesg_index");
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+    CHECK(ret, FAIL, "H5Pset_libver_bounds");
+    fid = H5Fcreate(FILENAME, H5F_ACC_TRUNC, fcpl, fapl);
+    CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+    sid = H5Screate(H5S_SCALAR);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate");
+    for (int i = 0; i < 2; i++) {
+        gid = H5Gcreate2(fid, i ? "group2" : "group1", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(gid, H5I_INVALID_HID, "H5Gcreate2");
+        aid = H5Acreate2(gid, old_name, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(aid, H5I_INVALID_HID, "H5Acreate2");
+        ret = H5Awrite(aid, H5T_NATIVE_INT, &wdata);
+        CHECK(ret, FAIL, "H5Awrite");
+        ret = H5Aclose(aid);
+        CHECK(ret, FAIL, "H5Aclose");
+        ret = H5Gclose(gid);
+        CHECK(ret, FAIL, "H5Gclose");
+    }
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Arename_by_name(fid, "group1", old_name, new_name, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Arename_by_name");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+
+    /* Check the attribute of both groups */
+    fid = H5Fopen(FILENAME, H5F_ACC_RDONLY, fapl);
+    CHECK(fid, H5I_INVALID_HID, "H5Fopen");
+    for (int i = 0; i < 2; i++) {
+        aid = H5Aopen_by_name(fid, i ? "group2" : "group1", old_name, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(aid, H5I_INVALID_HID, "H5Aopen_by_name");
+        ret = H5Aread(aid, H5T_NATIVE_INT, &rdata);
+        CHECK(ret, FAIL, "H5Aread");
+        VERIFY(rdata, wdata, "H5Aread");
+        ret = H5Aclose(aid);
+        CHECK(ret, FAIL, "H5Aclose");
+    }
+
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Pclose(fcpl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+} /* test_attr_shared_short_name() */
+
+/****************************************************************
+**
 **  test_attr(): Main H5A (attribute) testing routine.
 **
 ****************************************************************/
@@ -11979,6 +12058,9 @@ test_attr(void H5_ATTR_UNUSED *params)
     herr_t   ret;              /* Generic return value */
 
     MESSAGE(5, ("Testing Attributes\n"));
+
+    /* Test renaming shared attributes to a short name */
+    test_attr_shared_short_name();
 
     fapl = H5Pcreate(H5P_FILE_ACCESS);
     CHECK(fapl, FAIL, "H5Pcreate");
