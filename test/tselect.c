@@ -538,7 +538,7 @@ test_select_point(hid_t xfer_plist)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 13;
+    coord1[4][2] = 12;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -598,7 +598,7 @@ test_select_point(hid_t xfer_plist)
     coord1[8][2] = 5;
     coord1[9][0] = 0;
     coord1[9][1] = 6;
-    coord1[9][2] = 13;
+    coord1[9][2] = 12;
     ret = H5Sselect_elements(sid1, H5S_SELECT_APPEND, (size_t)POINT1_NPOINTS, (const hsize_t *)coord1);
     CHECK(ret, FAIL, "H5Sselect_elements");
 
@@ -1141,7 +1141,7 @@ test_select_combo(void)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 13;
+    coord1[4][2] = 12;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -3887,7 +3887,7 @@ test_select_point_copy(void)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 13;
+    coord1[4][2] = 12;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -4441,7 +4441,7 @@ test_select_point_offset(void)
     coord1[3][2] = 11;
     coord1[4][0] = 1;
     coord1[4][1] = 8;
-    coord1[4][2] = 12;
+    coord1[4][2] = 11;
     coord1[5][0] = 2;
     coord1[5][1] = 12;
     coord1[5][2] = 0;
@@ -16192,6 +16192,55 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_point_valid(): Test the validity of points at the
+**      edge of the extent.
+**
+****************************************************************/
+static void
+test_select_point_valid(void)
+{
+    hid_t    sid;                /* Dataspace ID */
+    hsize_t  dims[2] = {5, 10};  /* Dataspace dimensions */
+    hsize_t  coord[2];           /* Point to select */
+    hssize_t offset[2] = {0, 1}; /* Selection offset */
+    htri_t   valid;              /* Whether the selection is valid */
+    herr_t   ret;                /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing validity of points at the edge of the extent\n"));
+
+    sid = H5Screate_simple(2, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    /* Last element */
+    coord[0] = dims[0] - 1;
+    coord[1] = dims[1] - 1;
+    ret      = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, coord);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+    valid = H5Sselect_valid(sid);
+    VERIFY(valid, true, "H5Sselect_valid");
+
+    /* Last element, moved outside the extent by the offset */
+    ret = H5Soffset_simple(sid, offset);
+    CHECK(ret, FAIL, "H5Soffset_simple");
+    valid = H5Sselect_valid(sid);
+    VERIFY(valid, false, "H5Sselect_valid");
+    ret = H5Soffset_simple(sid, NULL);
+    CHECK(ret, FAIL, "H5Soffset_simple");
+
+    /* One past the last element */
+    coord[1] = dims[1];
+    ret      = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, coord);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+    valid = H5Sselect_valid(sid);
+    VERIFY(valid, false, "H5Sselect_valid");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_point_valid() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16359,6 +16408,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test point selections in chunked datasets */
     test_select_point_chunk();
+
+    /* Test the validity of points at the edge of the extent */
+    test_select_point_valid();
 
     /* Test scalar dataspaces in chunked datasets */
     test_select_scalar_chunk();

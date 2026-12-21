@@ -83,6 +83,13 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed point selections being accepted one element outside the extent
+
+   A point selection with a coordinate equal to the size of the dimension was accepted as
+   valid, although the last element has a coordinate one smaller. Reading or writing with
+   such a selection could access memory outside of the application's buffer.
+   `H5Sselect_valid()` now returns false for these selections, and I/O with them fails.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
