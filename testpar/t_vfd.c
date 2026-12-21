@@ -6198,6 +6198,73 @@ test_selection_io(int mpi_rank, int mpi_size)
  *-------------------------------------------------------------------------
  */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_vector_read_eof()
+ *
+ * Purpose:     Test a collective vector read beyond the end of the file, if
+ *              the arrays of types and sizes are shorter than the number of
+ *              elements.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+test_vector_read_eof(int mpi_rank)
+{
+    const char *filename = "mpio_vector_eof.h5";
+    H5FD_mem_t  types[3] = {H5FD_MEM_DRAW, H5FD_MEM_NOLIST, H5FD_MEM_NOLIST};
+    haddr_t     addrs[3] = {0, 128, 256};
+    size_t      sizes[3] = {64, 0, 0};
+    char        wbuf[64];
+    char        rbufs[3][64];
+    void       *bufs[3] = {rbufs[0], rbufs[1], rbufs[2]};
+    hid_t       fapl_id, dxpl_id;
+    H5FD_t     *lf;
+    bool        pass = true;
+
+    /* Only use one process, since not all MPI libraries return the correct number of bytes for
+     * collective reads beyond the end of the file if there are more */
+    if (mpi_rank != 0)
+        return;
+
+    TESTING("collective vector read beyond end of file");
+
+    fapl_id = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY((fapl_id >= 0), "H5Pcreate succeeded");
+    VRFY((H5Pset_fapl_mpio(fapl_id, MPI_COMM_SELF, info) >= 0), "H5Pset_fapl_mpio succeeded");
+    dxpl_id = H5Pcreate(H5P_DATASET_XFER);
+    VRFY((dxpl_id >= 0), "H5Pcreate succeeded");
+    VRFY((H5Pset_dxpl_mpio(dxpl_id, H5FD_MPIO_COLLECTIVE) >= 0), "H5Pset_dxpl_mpio succeeded");
+
+    /* Write data for the first element only */
+    lf = H5FDopen(filename, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl_id, HADDR_UNDEF);
+    VRFY((lf != NULL), "H5FDopen succeeded");
+    VRFY((H5FDset_eoa(lf, H5FD_MEM_DRAW, (haddr_t)1024) >= 0), "H5FDset_eoa succeeded");
+    memset(wbuf, 1, sizeof(wbuf));
+    VRFY((H5FDwrite(lf, H5FD_MEM_DRAW, dxpl_id, (haddr_t)0, sizeof(wbuf), wbuf) >= 0), "H5FDwrite succeeded");
+
+    /* The other elements should be filled with zeros */
+    memset(rbufs, 2, sizeof(rbufs));
+    VRFY((H5FDread_vector(lf, dxpl_id, 3, types, addrs, sizes, bufs) >= 0), "H5FDread_vector succeeded");
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 64; j++)
+            if (rbufs[i][j] != (i == 0 ? 1 : 0))
+                pass = false;
+
+    VRFY((H5FDclose(lf) >= 0), "H5FDclose succeeded");
+    VRFY((H5Pclose(dxpl_id) >= 0), "H5Pclose succeeded");
+    HDremove(filename);
+    VRFY((H5Pclose(fapl_id) >= 0), "H5Pclose succeeded");
+
+    if (pass)
+        PASSED();
+    else {
+        H5_FAILED();
+        nerrors++;
+    }
+} /* test_vector_read_eof() */
+
 int
 main(int argc, char **argv)
 {
@@ -6267,6 +6334,8 @@ main(int argc, char **argv)
     }
 
     test_vector_io(mpi_rank, mpi_size);
+
+    test_vector_read_eof(mpi_rank);
 
 #ifdef H5_HAVE_SUBFILING_VFD
 

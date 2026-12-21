@@ -2189,10 +2189,12 @@ H5FD__mpio_read_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t cou
         HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "can't get MPI-I/O transfer mode");
 
     if (xfer_mode == H5FD_MPIO_COLLECTIVE) {
+        uint32_t s_sizes_len;
+
         /* Build MPI types, etc. */
         if (H5FD__mpio_vector_build_types(count, types, addrs, sizes, (H5_flexible_const_ptr_t *)bufs,
-                                          &s_addrs, &s_sizes, NULL, (H5_flexible_const_ptr_t **)&s_bufs,
-                                          &vector_was_sorted, &mpi_off,
+                                          &s_addrs, &s_sizes, &s_sizes_len,
+                                          (H5_flexible_const_ptr_t **)&s_bufs, &vector_was_sorted, &mpi_off,
                                           (H5_flexible_const_ptr_t *)&mpi_bufs_base, &size_i, &buf_type,
                                           &buf_type_created, &file_type, &file_type_created, &unused) < 0)
             HGOTO_ERROR(H5E_VFL, H5E_CANTGET, FAIL, "can't build MPI datatypes for I/O");
@@ -2319,10 +2321,15 @@ H5FD__mpio_read_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t cou
             /* Iterate over sorted array in reverse, filling in zeroes to
              * sections of the buffers that were not read to */
             do {
+                size_t size;
+
                 assert(i >= 0);
 
-                io_size    = MIN(n, (MPI_Count)s_sizes[i]);
-                bytes_read = (MPI_Count)s_sizes[i] - io_size;
+                /* The last size is used for all remaining elements if the array is shorter */
+                size = s_sizes[MIN((uint32_t)i, s_sizes_len - 1)];
+
+                io_size    = MIN(n, (MPI_Count)size);
+                bytes_read = (MPI_Count)size - io_size;
                 assert(bytes_read >= 0);
 
                 memset((char *)s_bufs[i] + bytes_read, 0, (size_t)io_size);
