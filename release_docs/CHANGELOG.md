@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed large unaligned raw data reads through the page buffer
+
+   When a raw data read of more than a page did not start at a page boundary, modified
+   pages in the page buffer were copied to the wrong position in the application's buffer.
+   This could return wrong data or write past the end of the buffer.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
