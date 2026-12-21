@@ -974,7 +974,7 @@ H5Pget_elink_prefix(hid_t plist_id, char *prefix /*out*/, size_t size)
     if (my_prefix) {
         /* Copy to user's buffer, if given */
         len = strlen(my_prefix);
-        if (prefix) {
+        if (prefix && size > 0) {
             strncpy(prefix, my_prefix, size);
             if (len >= size)
                 prefix[size - 1] = '\0';

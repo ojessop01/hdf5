@@ -1637,7 +1637,7 @@ H5Pget_driver_config_str(hid_t fapl_id, char *config_buf, size_t buf_size)
     if ((config_str = H5P_peek_driver_config_str(plist))) {
         size_t config_str_len = strlen(config_str);
 
-        if (config_buf) {
+        if (config_buf && buf_size > 0) {
             strncpy(config_buf, config_str, buf_size);
             if (config_str_len >= buf_size)
                 config_buf[buf_size - 1] = '\0';
