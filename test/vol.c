@@ -2567,6 +2567,57 @@ error:
 } /* end test_query_optional() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_passthru_info_str()
+ *
+ * Purpose:     Tests converting a string to the info for the pass-through VOL
+ *              connector, with a string for the underlying connector. That is
+ *              another pass-through connector here.
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_passthru_info_str(void)
+{
+    const char               *str     = "under_vol=1;under_info={under_vol=0;under_info={}}";
+    hid_t                     vol_id  = H5I_INVALID_HID;
+    H5VL_pass_through_info_t *info    = NULL;
+    char                     *str_out = NULL;
+
+    TESTING("conversion of pass-through VOL info string");
+
+    if ((vol_id = H5VLregister_connector_by_name(H5VL_PASSTHRU_NAME, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5VLconnector_str_to_info(str, vol_id, (void **)&info) < 0)
+        TEST_ERROR;
+    if (NULL == info || NULL == info->under_vol_info)
+        TEST_ERROR;
+    if (H5VLconnector_info_to_str(info, vol_id, &str_out) < 0)
+        TEST_ERROR;
+    if (strcmp(str, str_out) != 0)
+        TEST_ERROR;
+
+    if (H5free_memory(str_out) < 0)
+        TEST_ERROR;
+    if (H5VLfree_connector_info(vol_id, info) < 0)
+        TEST_ERROR;
+    if (H5VLunregister_connector(vol_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5VLunregister_connector(vol_id);
+    }
+    H5E_END_TRY
+    return FAIL;
+} /* end test_passthru_info_str() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests the virtual object layer interface (H5VL)
@@ -2604,6 +2655,7 @@ main(void)
     nerrors += test_wrap_register() < 0 ? 1 : 0;
     nerrors += test_info_to_str() < 0 ? 1 : 0;
     nerrors += test_query_optional() < 0 ? 1 : 0;
+    nerrors += test_passthru_info_str() < 0 ? 1 : 0;
 
     if (nerrors) {
         printf("***** %d Virtual Object Layer TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
