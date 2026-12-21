@@ -1466,6 +1466,19 @@ test_invalid_parameters(hid_t file)
     }
     H5E_END_TRY
 
+    /* Check when OFFSET is the first chunk after the end of the dataset in either dimension */
+    for (i = 0; i < 2; i++) {
+        offset[0] = (i == 0) ? NX : 0;
+        offset[1] = (i == 0) ? 0 : NY;
+        H5E_BEGIN_TRY
+        {
+            status = H5Dwrite_chunk(dataset, dxpl, filter_mask, offset, buf_size, direct_buf);
+        }
+        H5E_END_TRY
+        if (status != FAIL)
+            goto error;
+    }
+
     /* Check when OFFSET is out of dataset range for H5Dwrite_chunk and H5Dread_chunk2 */
     offset[0] = NX + 1;
     offset[1] = NY;

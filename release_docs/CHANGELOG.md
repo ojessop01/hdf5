@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed direct chunk I/O accepting an offset just outside the dataset
+
+   `H5Dwrite_chunk()` accepted an offset equal to the size of the dataset in a dimension,
+   which is one chunk past its end, and could overwrite other data in the file. This is
+   now an error, as it already was for larger offsets.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
