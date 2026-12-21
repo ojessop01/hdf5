@@ -102,6 +102,11 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed `H5Ocopy()` if the destination path contains a soft link
+
+   `H5Ocopy()` failed if a part of the destination path, other than the last one, was a
+   soft or external link.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
