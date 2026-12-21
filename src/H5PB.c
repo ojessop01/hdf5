@@ -123,6 +123,7 @@ typedef struct {
 /********************/
 /* Local Prototypes */
 /********************/
+static void   H5PB__remove_new_page(H5PB_t *page_buf, haddr_t page_addr);
 static herr_t H5PB__insert_entry(H5PB_t *page_buf, H5PB_entry_t *page_entry);
 static htri_t H5PB__make_space(H5F_shared_t *f_sh, H5PB_t *page_buf, H5FD_mem_t inserted_type);
 static herr_t H5PB__write_entry(H5F_shared_t *f_sh, H5PB_entry_t *page_entry);
@@ -546,6 +547,33 @@ done:
 } /* H5PB_add_new_page */
 
 /*-------------------------------------------------------------------------
+ * Function:    H5PB__remove_new_page
+ *
+ * Purpose:     Remove a page from the list of new pages, if it is there. This
+ *              must be done when the page may have data that has to be read
+ *              from the file.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+H5PB__remove_new_page(H5PB_t *page_buf, haddr_t page_addr)
+{
+    H5PB_entry_t *page_entry; /* Pointer to the corresponding page entry */
+
+    FUNC_ENTER_PACKAGE_NOERR
+
+    /* Sanity check */
+    assert(page_buf);
+
+    if (NULL != (page_entry = (H5PB_entry_t *)H5SL_remove(page_buf->mf_slist_ptr, &page_addr)))
+        page_entry = H5FL_FREE(H5PB_entry_t, page_entry);
+
+    FUNC_LEAVE_NOAPI_VOID
+} /* H5PB__remove_new_page */
+
+/*-------------------------------------------------------------------------
  * Function:    H5PB_update_entry
  *
  * Purpose:     In PHDF5, entries that are written by other processes and just
@@ -941,6 +969,9 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                 page_entry->type         = (H5F_mem_page_t)type;
                 page_entry->is_dirty     = false;
 
+                /* The page may be written while it is in the page buffer */
+                H5PB__remove_new_page(page_buf, search_addr);
+
                 /* Insert page into PB */
                 if (H5PB__insert_entry(page_buf, page_entry) < 0)
                     HGOTO_ERROR(H5E_PAGEBUF, H5E_CANTSET, FAIL, "error inserting new page in page buffer");
@@ -1082,6 +1113,9 @@ H5PB_write(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, const
         for (i = 0; i < num_touched_pages; i++) {
             search_addr = i * page_buf->page_size + first_page_addr;
 
+            /* The page has data in the file now */
+            H5PB__remove_new_page(page_buf, search_addr);
+
             /* Special handling for the first page if it is not a full page update */
             if (i == 0 && first_page_addr != addr) {
                 /* Lookup the page in the skip list */
@@ -1203,6 +1237,11 @@ H5PB_write(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, const
                         /* Write to VFD and return */
                         if (H5FD_write(file, type, addr, size, buf) < 0)
                             HGOTO_ERROR(H5E_PAGEBUF, H5E_WRITEERROR, FAIL, "driver write request failed");
+
+                        /* The pages have data in the file now */
+                        H5PB__remove_new_page(page_buf, first_page_addr);
+                        if (2 == num_touched_pages)
+                            H5PB__remove_new_page(page_buf, last_page_addr);
 
                         /* Break out of loop */
                         break;

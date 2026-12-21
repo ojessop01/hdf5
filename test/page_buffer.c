@@ -48,6 +48,7 @@ static unsigned test_lru_processing(hid_t orig_fapl, const char *driver_name);
 static unsigned test_min_threshold(hid_t orig_fapl, const char *driver_name);
 static unsigned test_min_threshold_all_meta_types(hid_t orig_fapl, const char *driver_name);
 static unsigned test_stats_collection(hid_t orig_fapl, const char *driver_name);
+static unsigned test_new_page_list(hid_t orig_fapl, const char *driver_name);
 
 /* helper routines */
 static unsigned create_file(char *filename, hid_t fcpl, hid_t fapl);
@@ -1842,6 +1843,151 @@ error:
 } /* test_min_threshold_all_meta_types */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_new_page_list()
+ *
+ * Purpose:     Tests that data in a newly allocated page is kept when
+ *              another part of the page is written after the page was
+ *              evicted from the page buffer. The data is written:
+ *              - after reading the page
+ *              - when the page buffer is full of metadata
+ *              - with a write of a whole page, after the page was freed
+ *                and allocated again
+ *
+ * Return:      0 if test is successful
+ *              1 if test fails
+ *
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_new_page_list(hid_t orig_fapl, const char *driver_name)
+{
+    char    filename[FILENAME_LEN];    /* Filename to use */
+    hid_t   file_id = H5I_INVALID_HID; /* File ID */
+    hid_t   fcpl    = H5I_INVALID_HID;
+    hid_t   fapl    = H5I_INVALID_HID;
+    haddr_t addr    = HADDR_UNDEF; /* Page for the test */
+    haddr_t other   = HADDR_UNDEF; /* Another page */
+    int     data[200];
+    int     rbuf[200];
+    H5F_t  *f = NULL;
+
+    TESTING("Writes to newly allocated pages");
+
+    h5_fixname(FILENAME[0], orig_fapl, filename, sizeof(filename));
+
+    if ((fapl = H5Pcopy(orig_fapl)) < 0)
+        TEST_ERROR;
+
+    if (set_multi_split(driver_name, fapl, sizeof(int) * 200) != 0)
+        TEST_ERROR;
+
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, 0, (hsize_t)1) < 0)
+        TEST_ERROR;
+    if (H5Pset_file_space_page_size(fcpl, sizeof(int) * 200) < 0)
+        TEST_ERROR;
+
+    for (int i = 0; i < 200; i++)
+        data[i] = i + 1;
+
+    for (int test = 0; test < 3; test++) {
+        /* Use a page buffer with a single page, which is only for metadata in the second test */
+        if (H5Pset_page_buffer_size(fapl, sizeof(int) * 200, 1 == test ? 100 : 0, 0) < 0)
+            TEST_ERROR;
+        if ((file_id = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+            FAIL_STACK_ERROR;
+
+        /* Get a pointer to the internal file object */
+        if (NULL == (f = (H5F_t *)H5VL_object(file_id)))
+            FAIL_STACK_ERROR;
+
+        if (HADDR_UNDEF == (addr = H5MF_alloc(f, H5FD_MEM_DRAW, sizeof(int) * 100)))
+            FAIL_STACK_ERROR;
+
+        if (0 == test) {
+            if (H5F_block_read(f, H5FD_MEM_DRAW, addr, sizeof(int) * 50, rbuf) < 0)
+                FAIL_STACK_ERROR;
+            if (H5F_block_write(f, H5FD_MEM_DRAW, addr, sizeof(int) * 50, data) < 0)
+                FAIL_STACK_ERROR;
+
+            /* Evict the page */
+            if (HADDR_UNDEF == (other = H5MF_alloc(f, H5FD_MEM_DRAW, sizeof(int) * 200)))
+                FAIL_STACK_ERROR;
+            if (H5F_block_read(f, H5FD_MEM_DRAW, other, sizeof(int), rbuf) < 0)
+                FAIL_STACK_ERROR;
+        }
+        else if (1 == test) {
+            /* The only page in the page buffer is for metadata */
+            if (f->shared->page_buf->meta_count != 1)
+                TEST_ERROR;
+            if (H5F_block_write(f, H5FD_MEM_DRAW, addr, sizeof(int) * 50, data) < 0)
+                FAIL_STACK_ERROR;
+            if (f->shared->page_buf->raw_count != 0)
+                TEST_ERROR;
+
+            /* Remove the metadata page to have space for raw data */
+            if (H5PB_flush(f->shared) < 0)
+                FAIL_STACK_ERROR;
+            if (H5PB_remove_entry(f->shared, (haddr_t)0) < 0)
+                FAIL_STACK_ERROR;
+            if (f->shared->page_buf->meta_count != 0)
+                TEST_ERROR;
+        }
+        else {
+            /* Free the page, and allocate all of it */
+            if (H5MF_xfree(f, H5FD_MEM_DRAW, addr, sizeof(int) * 100) < 0)
+                FAIL_STACK_ERROR;
+            if (HADDR_UNDEF == (other = H5MF_alloc(f, H5FD_MEM_DRAW, sizeof(int) * 200)))
+                FAIL_STACK_ERROR;
+            if (other != addr)
+                TEST_ERROR;
+            if (H5F_block_write(f, H5FD_MEM_DRAW, addr, sizeof(int) * 200, data) < 0)
+                FAIL_STACK_ERROR;
+        }
+
+        /* Write another part of the page */
+        if (H5F_block_write(f, H5FD_MEM_DRAW, addr + sizeof(int) * 50, sizeof(int) * 50, &data[50]) < 0)
+            FAIL_STACK_ERROR;
+
+        /* Check the data that was written first */
+        memset(rbuf, 0, sizeof(rbuf));
+        if (H5F_block_read(f, H5FD_MEM_DRAW, addr, sizeof(int) * 100, rbuf) < 0)
+            FAIL_STACK_ERROR;
+        for (int i = 0; i < 100; i++)
+            if (rbuf[i] != data[i]) {
+                H5_FAILED();
+                AT();
+                printf("    test %d: element %d is %d instead of %d\n", test, i, rbuf[i], data[i]);
+                goto error;
+            }
+
+        if (H5Fclose(file_id) < 0)
+            FAIL_STACK_ERROR;
+    }
+
+    if (H5Pclose(fcpl) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+        H5Fclose(file_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* test_new_page_list */
+
+/*-------------------------------------------------------------------------
  * Function:    test_pb_fapl_tolerance_at_open()
  *
  * Purpose:     Tests if the library tolerates setting fapl page buffer
@@ -2287,6 +2433,7 @@ main(void)
     nerrors += test_min_threshold_all_meta_types(fapl, driver_name);
     nerrors += test_stats_collection(fapl, driver_name);
     nerrors += test_pb_fapl_tolerance_at_open();
+    nerrors += test_new_page_list(fapl, driver_name);
 
     h5_delete_all_test_files(FILENAME, fapl);
     H5Pclose(fapl);
