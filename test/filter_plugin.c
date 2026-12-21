@@ -990,6 +990,19 @@ test_path_api_calls(void)
 
     PASSED();
 
+    TESTING("    insert (index 1 in empty table)");
+
+    /* Try to insert at index one in an empty list (SHOULD FAIL) */
+    H5E_BEGIN_TRY
+    {
+        ret = H5PLinsert("a_path", 1);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    PASSED();
+
     TESTING("    remove (index 0 in empty table)");
 
     /* Try to remove index zero in an empty list (SHOULD FAIL) */
