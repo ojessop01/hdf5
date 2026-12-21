@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed lost pages in the onion VFD when many pages are modified
+
+   If more than 512 pages were modified in a revision, the internal index was resized and
+   some of the pages could not be found. Reads then returned the previous data for these
+   pages, and changes could be lost if they were written again.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

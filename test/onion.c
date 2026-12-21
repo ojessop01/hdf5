@@ -485,6 +485,9 @@ test_revision_index_resizing(void)
     };
     const H5FD_onion_index_entry_t *entry_out_p = NULL;
     const uint64_t                  n_insert = U64_EXP2((H5FD_ONION_REVISION_INDEX_STARTING_SIZE_LOG2 + 3));
+    const uint64_t                  offset = n_insert * 16; /* Offset between pages with the same hash key */
+    /* First page, which moves to another bucket at the first resize */
+    const uint64_t first = U64_EXP2(H5FD_ONION_REVISION_INDEX_STARTING_SIZE_LOG2);
 
     TESTING("revision index resizing");
 
@@ -492,9 +495,13 @@ test_revision_index_resizing(void)
         TEST_ERROR;
 
     for (uint64_t i = 0; i < n_insert; i++) {
-        entry.logical_page = i;
+        entry.logical_page = first + (i % 2) * offset + i / 2;
         entry.phys_addr    = ((uint64_t)(-1) - i);
         if (H5FD__onion_revision_index_insert(rix_p, &entry) < 0)
+            TEST_ERROR;
+
+        /* The second page shares its bucket with the first one, and must be found after each resize */
+        if (i > 0 && H5FD__onion_revision_index_find(rix_p, first + offset, &entry_out_p) != 1)
             TEST_ERROR;
     }
 
@@ -502,7 +509,7 @@ test_revision_index_resizing(void)
         TEST_ERROR;
 
     for (uint64_t i = 0; i < n_insert; i++) {
-        uint64_t page_id = i;
+        uint64_t page_id = first + (i % 2) * offset + i / 2;
 
         if (H5FD__onion_revision_index_find(rix_p, page_id, &entry_out_p) != 1)
             TEST_ERROR;
