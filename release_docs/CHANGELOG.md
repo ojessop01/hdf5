@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed a crash after an error in dataset I/O with `H5S_BLOCK` or `H5S_PLIST`
+
+   If `H5Dread()`, `H5Dwrite()` or one of the functions for multiple datasets failed
+   because of an invalid argument, the library could try to close a dataspace that had not
+   been created.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer

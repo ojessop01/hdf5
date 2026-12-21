@@ -17519,6 +17519,19 @@ test_h5s_plist(void)
 
     H5E_BEGIN_TRY
     {
+        /* Invalid datatype for multiple datasets, with H5S_BLOCK and H5S_PLIST */
+        {
+            hid_t dsets[2]       = {dset_id, dset_id};
+            hid_t mem_types[2]   = {H5I_INVALID_HID, H5I_INVALID_HID};
+            hid_t mem_spaces[2]  = {H5S_BLOCK, H5S_BLOCK};
+            hid_t file_spaces[2] = {H5S_ALL, H5S_PLIST};
+            void *bufs[2]        = {buf, buf};
+
+            ret = H5Dread_multi(2, dsets, mem_types, mem_spaces, file_spaces, H5P_DEFAULT, bufs);
+        }
+        if (ret == SUCCEED)
+            TEST_ERROR;
+
         /* H5S_PLIST for memory dataspace */
         ret = H5Dwrite(dset_id, H5T_NATIVE_INT, H5S_PLIST, H5S_ALL, H5P_DEFAULT, buf);
     }
