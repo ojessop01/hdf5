@@ -3115,21 +3115,29 @@ herr_t
 H5Pset_fill_value(hid_t plist_id, hid_t type_id, const void *value)
 {
     H5P_genplist_t *plist;               /* Property list pointer */
-    H5O_fill_t      fill;                /* Fill value to modify */
+    H5O_fill_t      old_fill;            /* Current fill value */
+    H5O_fill_t      fill;                /* New fill value */
     herr_t          ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_API(FAIL)
+
+    fill.type = NULL;
+    fill.buf  = NULL;
 
     /* Get the plist structure */
     if (NULL == (plist = H5P_object_verify(plist_id, H5P_DATASET_CREATE, false)))
         HGOTO_ERROR(H5E_ID, H5E_BADID, FAIL, "can't find object for ID");
 
     /* Get the current fill value */
-    if (H5P_peek(plist, H5D_CRT_FILL_VALUE_NAME, &fill) < 0)
+    if (H5P_peek(plist, H5D_CRT_FILL_VALUE_NAME, &old_fill) < 0)
         HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't get fill value");
 
-    /* Release the dynamic fill value components */
-    H5O_fill_reset_dyn(&fill);
+    /* Keep the other fill value settings.  The property list owns the current
+     * datatype and buffer until it is updated.
+     */
+    fill      = old_fill;
+    fill.type = NULL;
+    fill.buf  = NULL;
 
     if (value) {
         H5T_t      *type;  /* Datatype for fill value */
@@ -3179,7 +3187,17 @@ H5Pset_fill_value(hid_t plist_id, hid_t type_id, const void *value)
     if (H5P_poke(plist, H5D_CRT_FILL_VALUE_NAME, &fill) < 0)
         HGOTO_ERROR(H5E_PLIST, H5E_CANTGET, FAIL, "can't set fill value");
 
+    /* Release the dynamic components of the previous fill value */
+    H5O_fill_reset_dyn(&old_fill);
+
 done:
+    if (ret_value < 0) {
+        /* Don't reclaim variable-length data, as the buffer may still hold the application's pointers */
+        H5MM_xfree(fill.buf);
+        if (fill.type && H5T_close_real(fill.type) < 0)
+            HDONE_ERROR(H5E_PLIST, H5E_CLOSEERROR, FAIL, "can't close datatype");
+    } /* end if */
+
     FUNC_LEAVE_API(ret_value)
 } /* end H5Pset_fill_value() */
 

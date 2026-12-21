@@ -83,6 +83,13 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed a double free after a failed call to `H5Pset_fill_value()`
+
+   When `H5Pset_fill_value()` failed, for example because it was passed an invalid
+   datatype, the previous fill value had already been freed but was still referenced by
+   the property list. Using or closing the list then used freed memory. A failed call now
+   leaves the property list unchanged.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
