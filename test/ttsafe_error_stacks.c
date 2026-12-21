@@ -22,6 +22,7 @@
 
 H5TS_THREAD_RETURN_TYPE generate_hdf5_error(void *arg);
 H5TS_THREAD_RETURN_TYPE generate_user_error(void *arg);
+H5TS_THREAD_RETURN_TYPE exit_after_close(void *arg);
 
 hid_t err_cls_id = H5I_INVALID_HID;
 
@@ -107,6 +108,55 @@ tts_error_stacks(void H5_ATTR_UNUSED *params)
 
     /* Close library */
     H5close();
+}
+
+/* Barrier to synchronize a thread with the main thread */
+static H5TS_barrier_t exit_barrier_g;
+
+/* Helper routine that exits with errors on its error stack after the library was closed */
+H5TS_THREAD_RETURN_TYPE
+exit_after_close(void *arg)
+{
+    H5TS_thread_ret_t ret_value = generate_hdf5_error(arg);
+
+    /* Wait until the library can be closed, and then until it's closed */
+    H5TS_barrier_wait(&exit_barrier_g);
+    H5TS_barrier_wait(&exit_barrier_g);
+
+    return ret_value;
+}
+
+/*
+**********************************************************************
+* tts_error_stack_exit
+*
+* Test that a thread with errors on its error stack can exit after the
+* library was closed.
+**********************************************************************
+*/
+void
+tts_error_stack_exit(void H5_ATTR_UNUSED *params)
+{
+    H5TS_thread_t thread;
+    herr_t        status = FAIL;
+
+    /* Open library */
+    H5open();
+
+    status = H5TS_barrier_init(&exit_barrier_g, 2);
+    CHECK(status, FAIL, "H5TS_barrier_init");
+    status = H5TS_thread_create(&thread, exit_after_close, NULL);
+    CHECK(status, FAIL, "H5TS_thread_create");
+
+    /* Close library after the thread has errors, and before it exits */
+    H5TS_barrier_wait(&exit_barrier_g);
+    H5close();
+    H5TS_barrier_wait(&exit_barrier_g);
+
+    status = H5TS_thread_join(thread, NULL);
+    CHECK(status, FAIL, "H5TS_thread_join");
+    status = H5TS_barrier_destroy(&exit_barrier_g);
+    CHECK(status, FAIL, "H5TS_barrier_destroy");
 }
 
 #endif

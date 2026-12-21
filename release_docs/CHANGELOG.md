@@ -83,6 +83,11 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed a deadlock when a thread with errors exits after `H5close()`
+
+   In thread-safe builds, a thread that still had errors on its error stack could not exit
+   if the library had been closed by another thread.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
