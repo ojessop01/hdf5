@@ -1086,6 +1086,7 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
             else { /* LARGE_DATATYPE:: Something doesn't fit into a 32 bit integer */
                 for (u = 0; u < outercount; u++) {
                     MPI_Datatype temp_type = MPI_DATATYPE_NULL;
+                    int          bl[2]     = {1, 1};
 
                     /* create the block type from elmt_type while checking the 32 bit int limit */
                     if ((hsize_t)(blocklen[u]) > bigio_count) {
@@ -1098,11 +1099,15 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                         HMPI_GOTO_ERROR(FAIL, "MPI_Type_contiguous failed", mpi_code)
 
                     /* Combine the current datatype that is created with this current block type */
-                    if (0 == u) /* first iteration, there is no combined datatype yet */
-                        spans->op_info[op_info_i].u.down_type = temp_type;
+                    if (0 == u) { /* first iteration, there is no combined datatype yet */
+                        if (MPI_SUCCESS !=
+                            (mpi_code = MPI_Type_create_hindexed(1, bl, disp, temp_type,
+                                                                 &spans->op_info[op_info_i].u.down_type)))
+                            HMPI_GOTO_ERROR(FAIL, "MPI_Type_create_hindexed failed", mpi_code)
+                    } /* end if */
                     else {
-                        int          bl[2] = {1, 1};
-                        MPI_Aint     ds[2] = {disp[u - 1], disp[u]};
+                        /* The displacements of the previous blocks are part of the combined datatype */
+                        MPI_Aint     ds[2] = {0, disp[u]};
                         MPI_Datatype dt[2] = {spans->op_info[op_info_i].u.down_type, temp_type};
 
                         if (MPI_SUCCESS != (mpi_code = MPI_Type_create_struct(
@@ -1113,13 +1118,17 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                                                 &spans->op_info[op_info_i].u.down_type))) /* new type */
                             HMPI_GOTO_ERROR(FAIL, "MPI_Type_create_struct failed", mpi_code)
 
-                        /* Release previous temporary datatype */
-                        if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&temp_type)))
+                        /* Release previous combined datatype */
+                        if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&dt[0])))
                             HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
                     } /* end else */
-                }     /* end for */
-            }         /* end else (LARGE_DATATYPE::) */
-        }             /* end if */
+
+                    /* Release previous temporary datatype */
+                    if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&temp_type)))
+                        HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                } /* end for */
+            }     /* end else (LARGE_DATATYPE::) */
+        }         /* end if */
         else {
             MPI_Aint stride; /* Distance between inner MPI datatypes */
 

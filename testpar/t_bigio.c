@@ -1780,6 +1780,98 @@ coll_chunktest(const char *filename, int chunk_factor, int select_factor, int ap
         free(data_origin1);
 }
 
+/*-------------------------------------------------------------------------
+ * Function:    coll_irregular_large_blocks
+ *
+ * Purpose:     Test collective reads with irregular hyperslab selections,
+ *              if the number of elements in a block is more than the limit
+ *              for big I/O.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+coll_irregular_large_blocks(void)
+{
+    hsize_t dims[2] = {2, 12}; /* Dataset dimensions */
+    hsize_t start[2], count[2];
+    hsize_t npoints[1];
+    hsize_t old_count;
+    int     wdata[2][12];
+    int     rdata[16];
+    hid_t   fapl_id, dxpl_id, fid, sid, mem_sid, did;
+    herr_t  ret;
+
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 12; j++)
+            wdata[i][j] = 100 * i + j;
+
+    /* Create a dataset */
+    fapl_id = create_faccess_plist(MPI_COMM_WORLD, MPI_INFO_NULL, facc_type);
+    VRFY_G((fapl_id >= 0), "create_faccess_plist succeeded");
+    fid = H5Fcreate(FILENAME[0], H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id);
+    VRFY_G((fid >= 0), "H5Fcreate succeeded");
+    sid = H5Screate_simple(2, dims, NULL);
+    VRFY_G((sid >= 0), "H5Screate_simple succeeded");
+    did = H5Dcreate2(fid, "irregular", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    VRFY_G((did >= 0), "H5Dcreate2 succeeded");
+    dxpl_id = H5Pcreate(H5P_DATASET_XFER);
+    VRFY_G((dxpl_id >= 0), "H5Pcreate succeeded");
+    ret = H5Pset_dxpl_mpio(dxpl_id, H5FD_MPIO_COLLECTIVE);
+    VRFY_G((ret >= 0), "H5Pset_dxpl_mpio succeeded");
+    ret = H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl_id, wdata);
+    VRFY_G((ret >= 0), "H5Dwrite succeeded");
+
+    /* Use the code for big I/O for blocks with more than 2 elements */
+    old_count = H5_mpi_set_bigio_count((hsize_t)2);
+
+    /* Select one or three blocks with 3 elements in the first row, and another one in the second row */
+    for (int nblocks = 1; nblocks <= 3; nblocks += 2) {
+        int n = 0;
+
+        start[0] = 1;
+        start[1] = 1;
+        count[0] = 1;
+        count[1] = 1;
+        ret      = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL);
+        VRFY_G((ret >= 0), "H5Sselect_hyperslab succeeded");
+        start[0] = 0;
+        count[1] = 3;
+        for (int i = 0; i < nblocks; i++) {
+            start[1] = (hsize_t)(1 + 4 * i);
+            ret      = H5Sselect_hyperslab(sid, H5S_SELECT_OR, start, NULL, count, NULL);
+            VRFY_G((ret >= 0), "H5Sselect_hyperslab succeeded");
+        }
+
+        npoints[0] = (hsize_t)(3 * nblocks + 1);
+        mem_sid    = H5Screate_simple(1, npoints, NULL);
+        VRFY_G((mem_sid >= 0), "H5Screate_simple succeeded");
+        memset(rdata, 0, sizeof(rdata));
+        ret = H5Dread(did, H5T_NATIVE_INT, mem_sid, sid, dxpl_id, rdata);
+        VRFY_G((ret >= 0), "H5Dread succeeded");
+        for (int i = 0; i < nblocks; i++)
+            for (int j = 0; j < 3; j++)
+                VRFY_G((rdata[n++] == wdata[0][1 + 4 * i + j]), "correct data was read");
+        VRFY_G((rdata[n] == wdata[1][1]), "correct data was read");
+        ret = H5Sclose(mem_sid);
+        VRFY_G((ret >= 0), "H5Sclose succeeded");
+    }
+
+    H5_mpi_set_bigio_count(old_count);
+
+    ret = H5Sclose(sid);
+    VRFY_G((ret >= 0), "H5Sclose succeeded");
+    ret = H5Pclose(dxpl_id);
+    VRFY_G((ret >= 0), "H5Pclose succeeded");
+    ret = H5Dclose(did);
+    VRFY_G((ret >= 0), "H5Dclose succeeded");
+    ret = H5Fclose(fid);
+    VRFY_G((ret >= 0), "H5Fclose succeeded");
+    ret = H5Pclose(fapl_id);
+    VRFY_G((ret >= 0), "H5Pclose succeeded");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1884,6 +1976,9 @@ main(int argc, char **argv)
     coll_chunk2();
     MPI_Barrier(MPI_COMM_WORLD);
     coll_chunk3();
+    MPI_Barrier(MPI_COMM_WORLD);
+
+    coll_irregular_large_blocks();
     MPI_Barrier(MPI_COMM_WORLD);
 
     /*

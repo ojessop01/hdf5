@@ -129,6 +129,11 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed collective I/O with irregular hyperslabs that have large blocks
+
+   Collective I/O with the MPI-IO driver accessed the wrong elements for irregular
+   hyperslab selections if they have blocks with more than 2^31 - 1 elements.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
