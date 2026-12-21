@@ -1798,6 +1798,118 @@ error:
 } /* end test_copy_option */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_copy_many_region_refs
+ *
+ * Purpose:     Test expanding references when copying a dataset of region
+ *              references that is larger than the library's copy buffer.
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_copy_many_region_refs(hid_t fapl)
+{
+    char             src_filename[NAME_BUF_SIZE], dst_filename[NAME_BUF_SIZE];
+    const hsize_t    nrefs    = 200000; /* More than 1 MiB */
+    hsize_t          dims[1]  = {10};
+    hsize_t          start[1] = {3}, count[1] = {4};
+    hdset_reg_ref_t *refs    = NULL;
+    hid_t            fid_src = H5I_INVALID_HID, fid_dst = H5I_INVALID_HID;
+    hid_t            sid = H5I_INVALID_HID, ref_sid = H5I_INVALID_HID, reg_sid = H5I_INVALID_HID;
+    hid_t            did = H5I_INVALID_HID, ocpl_id = H5I_INVALID_HID;
+
+    TESTING("H5Ocopy(): expand many region references");
+
+    h5_fixname(FILENAME[0], fapl, src_filename, sizeof src_filename);
+    h5_fixname(FILENAME[1], fapl, dst_filename, sizeof dst_filename);
+    if ((fid_src = H5Fcreate(src_filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((fid_dst = H5Fcreate(dst_filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+
+    /* Create a dataset and an array of references to a part of it */
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid_src, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL) < 0)
+        TEST_ERROR;
+    if (NULL == (refs = (hdset_reg_ref_t *)malloc(nrefs * sizeof(hdset_reg_ref_t))))
+        TEST_ERROR;
+    if (H5Rcreate(&refs[0], fid_src, "dset", H5R_DATASET_REGION, sid) < 0)
+        TEST_ERROR;
+    for (hsize_t u = 1; u < nrefs; u++)
+        memcpy(&refs[u], &refs[0], sizeof(hdset_reg_ref_t));
+    if ((ref_sid = H5Screate_simple(1, &nrefs, NULL)) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid_src, "refs", H5T_STD_REF_DSETREG, ref_sid, H5P_DEFAULT, H5P_DEFAULT,
+                          H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_STD_REF_DSETREG, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+
+    if ((ocpl_id = H5Pcreate(H5P_OBJECT_COPY)) < 0)
+        TEST_ERROR;
+    if (H5Pset_copy_object(ocpl_id, H5O_COPY_EXPAND_REFERENCE_FLAG) < 0)
+        TEST_ERROR;
+    if (H5Ocopy(fid_src, "refs", fid_dst, "refs", ocpl_id, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    /* Check references throughout the copy, including the ones around the end of each 1 MiB */
+    memset(refs, 0, nrefs * sizeof(hdset_reg_ref_t));
+    if ((did = H5Dopen2(fid_dst, "refs", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dread(did, H5T_STD_REF_DSETREG, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs) < 0)
+        TEST_ERROR;
+    for (hsize_t u = 0; u < nrefs; u += (u % 87381 >= 87379 || u % 87381 < 2) ? 1 : 87377 / 11) {
+        if ((reg_sid = H5Rget_region(did, H5R_DATASET_REGION, &refs[u])) < 0)
+            TEST_ERROR;
+        if (H5Sget_select_npoints(reg_sid) != (hssize_t)count[0])
+            TEST_ERROR;
+        if (H5Sclose(reg_sid) < 0)
+            TEST_ERROR;
+    }
+
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+    if (H5Pclose(ocpl_id) < 0)
+        TEST_ERROR;
+    if (H5Sclose(ref_sid) < 0)
+        TEST_ERROR;
+    if (H5Sclose(sid) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid_dst) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid_src) < 0)
+        TEST_ERROR;
+    free(refs);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Pclose(ocpl_id);
+        H5Sclose(reg_sid);
+        H5Sclose(ref_sid);
+        H5Sclose(sid);
+        H5Fclose(fid_dst);
+        H5Fclose(fid_src);
+    }
+    H5E_END_TRY
+    free(refs);
+    return 1;
+} /* end test_copy_many_region_refs() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test H5Ocopy()
@@ -1916,6 +2028,8 @@ main(void)
         nerrors += test_copy_option(fcpl_src, fcpl_dst, src_fapl, dst_fapl, H5O_COPY_EXPAND_REFERENCE_FLAG,
                                     false, "H5Ocopy(): expand object reference");
     } /* end for */
+
+    nerrors += test_copy_many_region_refs(fapl);
 
     /* Reset file token checking info */
     token_reset();
