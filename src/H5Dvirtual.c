@@ -2289,7 +2289,7 @@ H5D__virtual_set_extent_unlim(const H5D_t *dset)
 
                     /* Clip space to virtual extent */
                     if (H5S_hyper_clip_unlim(storage->list[i].source_dset.clipped_virtual_select,
-                                             new_dims[storage->list[i].unlim_dim_source]))
+                                             new_dims[storage->list[i].unlim_dim_virtual]))
                         HGOTO_ERROR(H5E_DATASET, H5E_CANTCLIP, FAIL, "failed to clip unlimited selection");
 
                     /* Get size that source selection will be clipped to to
