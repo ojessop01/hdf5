@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed vector reads beyond the end of the file with the MPI-IO driver
+
+   Collective vector reads beyond the end of the file failed an assertion or read past the
+   end of an array if the array of sizes was shorter than the number of elements, which is
+   allowed if the remaining sizes are the same.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
