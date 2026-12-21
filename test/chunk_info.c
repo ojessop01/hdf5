@@ -2455,6 +2455,187 @@ error:
     return 1;
 } /* test_chunk_address_with_userblock() */
 
+/* Information for the callback of test_earray_unlim_dim() */
+typedef struct {
+    int     unlim_dim; /* Position of the unlimited dimension */
+    hsize_t idx;       /* Index of the next chunk */
+} earray_unlim_dim_t;
+
+/* Callback for test_earray_unlim_dim(), checks the offset of a chunk */
+static int
+earray_unlim_dim_cb(const hsize_t *offset, unsigned H5_ATTR_UNUSED filter_mask, haddr_t H5_ATTR_UNUSED addr,
+                    hsize_t H5_ATTR_UNUSED size, void *op_data)
+{
+    earray_unlim_dim_t *info          = (earray_unlim_dim_t *)op_data;
+    const hsize_t       chunk_dims[3] = {2, 3, 2};
+    const hsize_t       nchunks[3]    = {2, 2, 4};
+    hsize_t             idx           = info->idx++;
+
+    /* The unlimited dimension changes slowest, and the others are in the usual order */
+    for (int i = 2; i >= 0; i--)
+        if (i != info->unlim_dim) {
+            if (offset[i] != (idx % nchunks[i]) * chunk_dims[i])
+                return H5_ITER_ERROR;
+            idx /= nchunks[i];
+        }
+    if (offset[info->unlim_dim] != idx * chunk_dims[info->unlim_dim])
+        return H5_ITER_ERROR;
+
+    return H5_ITER_CONT;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_earray_unlim_dim
+ *
+ * Purpose:     Test iterating over the chunks of datasets that use the
+ *              extensible array index, for each position of the unlimited
+ *              dimension.  This is used to get chunk information, to copy
+ *              the dataset and to convert its chunk index.
+ *
+ * Return:      Success:    SUCCEED
+ *              Failure:    FAIL
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_earray_unlim_dim(hid_t fapl)
+{
+    char               filename[FILENAME_BUF_SIZE];
+    const hsize_t      dims[3]       = {4, 6, 8};
+    const hsize_t      chunk_dims[3] = {2, 3, 2};
+    hsize_t            max_dims[3];
+    int                wdata[4][6][8];
+    int                rdata[4][6][8];
+    hsize_t            offset[3];
+    haddr_t            addr, coord_addr;
+    hsize_t            size;
+    unsigned           filter_mask;
+    earray_unlim_dim_t info;
+    H5D_chunk_index_t  idx_type;
+    hid_t              latest_fapl = H5I_INVALID_HID;
+    hid_t              file        = H5I_INVALID_HID;
+    hid_t              space       = H5I_INVALID_HID;
+    hid_t              dcpl        = H5I_INVALID_HID;
+    hid_t              dset        = H5I_INVALID_HID;
+    hid_t              copy        = H5I_INVALID_HID;
+
+    TESTING("chunk iteration for each position of the unlimited dimension");
+
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 6; j++)
+            for (int k = 0; k < 8; k++)
+                wdata[i][j][k] = 100 * i + 10 * j + k;
+
+    if ((latest_fapl = H5Pcopy(fapl)) < 0)
+        TEST_ERROR;
+    if (H5Pset_libver_bounds(latest_fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0)
+        TEST_ERROR;
+    h5_fixname(BASIC_FILE, latest_fapl, filename, sizeof filename);
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 3, chunk_dims) < 0)
+        TEST_ERROR;
+
+    for (int unlim_dim = 0; unlim_dim < 3; unlim_dim++) {
+        if ((file = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, latest_fapl)) < 0)
+            TEST_ERROR;
+
+        memcpy(max_dims, dims, sizeof(dims));
+        max_dims[unlim_dim] = H5S_UNLIMITED;
+        if ((space = H5Screate_simple(3, dims, max_dims)) < 0)
+            TEST_ERROR;
+        if ((dset = H5Dcreate2(file, "dset", H5T_NATIVE_INT, space, H5P_DEFAULT, dcpl, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5D__layout_idx_type_test(dset, &idx_type) < 0)
+            TEST_ERROR;
+        if (idx_type != H5D_CHUNK_IDX_EARRAY)
+            FAIL_PUTS_ERROR("dataset doesn't use the extensible array index");
+        if (H5Dwrite(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata) < 0)
+            TEST_ERROR;
+
+        /* Copy the dataset while it is open, with chunks in the cache */
+        if (H5Ocopy(file, "dset", file, "copy_open", H5P_DEFAULT, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+
+        /* Get the chunk information in both ways */
+        if (H5Dflush(dset) < 0)
+            TEST_ERROR;
+        info.unlim_dim = unlim_dim;
+        info.idx       = 0;
+        if (H5Dchunk_iter(dset, H5P_DEFAULT, earray_unlim_dim_cb, &info) < 0)
+            FAIL_PUTS_ERROR("wrong chunk offset from H5Dchunk_iter");
+        for (hsize_t u = 0; u < 16; u++) {
+            if (H5Dget_chunk_info(dset, H5S_ALL, u, offset, &filter_mask, &addr, &size) < 0)
+                TEST_ERROR;
+            info.idx = u;
+            if (earray_unlim_dim_cb(offset, filter_mask, addr, size, &info) != H5_ITER_CONT)
+                FAIL_PUTS_ERROR("wrong chunk offset from H5Dget_chunk_info");
+            if (H5Dget_chunk_info_by_coord(dset, offset, &filter_mask, &coord_addr, &size) < 0)
+                TEST_ERROR;
+            if (coord_addr != addr)
+                FAIL_PUTS_ERROR("wrong chunk address from H5Dget_chunk_info_by_coord");
+        }
+
+        /* Copy the dataset while it is closed */
+        if (H5Dclose(dset) < 0)
+            TEST_ERROR;
+        if (H5Ocopy(file, "dset", file, "copy_closed", H5P_DEFAULT, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+
+        /* Convert the index of the original dataset to a version 1 B-tree */
+        if ((dset = H5Dopen2(file, "dset", H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5Dformat_convert(dset) < 0)
+            TEST_ERROR;
+        if (H5Dclose(dset) < 0)
+            TEST_ERROR;
+
+        /* Check the data in all of the datasets */
+        for (int i = 0; i < 3; i++) {
+            const char *names[3] = {"dset", "copy_open", "copy_closed"};
+
+            if ((copy = H5Dopen2(file, names[i], H5P_DEFAULT)) < 0)
+                TEST_ERROR;
+            memset(rdata, 0, sizeof(rdata));
+            if (H5Dread(copy, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+                TEST_ERROR;
+            if (memcmp(wdata, rdata, sizeof(wdata)) != 0) {
+                H5_FAILED();
+                printf("    wrong data in %s with unlimited dimension %d\n", names[i], unlim_dim);
+                goto error;
+            }
+            if (H5Dclose(copy) < 0)
+                TEST_ERROR;
+        }
+
+        if (H5Sclose(space) < 0)
+            TEST_ERROR;
+        if (H5Fclose(file) < 0)
+            TEST_ERROR;
+    }
+
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(latest_fapl) < 0)
+        TEST_ERROR;
+    HDremove(filename);
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(copy);
+        H5Dclose(dset);
+        H5Sclose(space);
+        H5Pclose(dcpl);
+        H5Pclose(latest_fapl);
+        H5Fclose(file);
+    }
+    H5E_END_TRY
+    return FAIL;
+} /* test_earray_unlim_dim() */
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -2489,6 +2670,9 @@ main(void)
 
     /* Test that chunk addresses are correct when files have a userblock */
     nerrors += test_chunk_address_with_userblock(fapl);
+
+    /* Test iterating over chunks with the unlimited dimension in different positions */
+    nerrors += test_earray_unlim_dim(fapl) < 0 ? 1 : 0;
 
     if (nerrors)
         goto error;

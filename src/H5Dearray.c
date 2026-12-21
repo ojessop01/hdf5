@@ -1314,6 +1314,7 @@ H5D__earray_idx_iterate_cb(hsize_t H5_ATTR_UNUSED idx, const void *_elmt, void *
 {
     H5D_earray_it_ud_t *udata = (H5D_earray_it_ud_t *)_udata; /* User data */
     unsigned            ndims;                                /* Rank of chunk */
+    unsigned            unlim_dim;                            /* Rank of the unlimited dimension */
     int                 curr_dim;                             /* Current dimension */
     int                 ret_value = H5_ITER_CONT;             /* Return value */
 
@@ -1335,23 +1336,27 @@ H5D__earray_idx_iterate_cb(hsize_t H5_ATTR_UNUSED idx, const void *_elmt, void *
         if ((ret_value = (udata->cb)(&udata->chunk_rec, udata->udata)) < 0)
             HERROR(H5E_DATASET, H5E_CALLBACK, "failure in generic chunk iterator callback");
 
-    /* Update coordinates of chunk in dataset */
+    /* Update coordinates of chunk in dataset.  The unlimited dimension is the slowest-changing
+     * one in the array, so only increment it after going off the end of all of the others. */
     ndims = udata->common.layout->ndims - 1;
     assert(ndims > 0);
-    curr_dim = (int)(ndims - 1);
-    while (curr_dim >= 0) {
+    unlim_dim = udata->common.layout->u.earray.unlim_dim;
+    for (curr_dim = (int)(ndims - 1); curr_dim >= 0; curr_dim--) {
+        if ((unsigned)curr_dim == unlim_dim)
+            continue;
+
         /* Increment coordinate in current dimension */
         udata->chunk_rec.scaled[curr_dim]++;
 
         /* Check if we went off the end of the current dimension */
-        if (udata->chunk_rec.scaled[curr_dim] >= udata->common.layout->max_chunks[curr_dim]) {
-            /* Reset coordinate & move to next faster dimension */
-            udata->chunk_rec.scaled[curr_dim] = 0;
-            curr_dim--;
-        } /* end if */
-        else
+        if (udata->chunk_rec.scaled[curr_dim] < udata->common.layout->max_chunks[curr_dim])
             break;
-    } /* end while */
+
+        /* Reset coordinate & move to next slower dimension */
+        udata->chunk_rec.scaled[curr_dim] = 0;
+    } /* end for */
+    if (curr_dim < 0)
+        udata->chunk_rec.scaled[unlim_dim]++;
 
     FUNC_LEAVE_NOAPI(ret_value)
 } /* H5D__earray_idx_iterate_cb() */
@@ -1632,7 +1637,10 @@ done:
 static herr_t
 H5D__earray_idx_copy_setup(const H5D_chk_idx_info_t *idx_info_src, const H5D_chk_idx_info_t *idx_info_dst)
 {
-    herr_t ret_value = SUCCEED; /* Return value */
+    H5O_layout_chunk_t *layout_src;          /* Source chunk layout */
+    H5O_layout_chunk_t *layout_dst;          /* Destination chunk layout */
+    unsigned            unlim_dim;           /* Rank of the unlimited dimension */
+    herr_t              ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_PACKAGE
 
@@ -1646,6 +1654,18 @@ H5D__earray_idx_copy_setup(const H5D_chk_idx_info_t *idx_info_src, const H5D_chk
     assert(idx_info_dst->pline);
     assert(idx_info_dst->layout);
     assert(!H5_addr_defined(idx_info_dst->layout->storage.u.chunk.idx_addr));
+
+    /* Set the unlimited dimension in both layouts, as neither dataset has to be open */
+    layout_src = &idx_info_src->layout->u.chunk;
+    layout_dst = &idx_info_dst->layout->u.chunk;
+    for (unlim_dim = 0; unlim_dim < layout_src->ndims - 1; unlim_dim++)
+        if (H5S_UNLIMITED == layout_src->max_chunks[unlim_dim])
+            break;
+    if (unlim_dim == layout_src->ndims - 1)
+        HGOTO_ERROR(H5E_DATASET, H5E_UNINITIALIZED, FAIL, "didn't find unlimited dimension");
+    layout_src->u.earray.unlim_dim = layout_dst->u.earray.unlim_dim = unlim_dim;
+    if (H5D__earray_idx_resize(layout_src) < 0 || H5D__earray_idx_resize(layout_dst) < 0)
+        HGOTO_ERROR(H5E_DATASET, H5E_CANTSET, FAIL, "unable to set swizzled chunk information");
 
     /* Check if the source extensible array is open yet */
     if (!H5D_EARRAY_IDX_IS_OPEN(idx_info_src))

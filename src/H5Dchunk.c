@@ -7778,9 +7778,21 @@ H5D__chunk_copy_cb(const H5D_chunk_rec_t *chunk_rec, void *_udata)
 
     udata->chunk_in_cache = false;
 
-    udata_dst.chunk_idx =
-        H5VM_array_offset_pre(udata_dst.common.layout->ndims - 1, udata_dst.common.layout->max_down_chunks,
-                              udata_dst.common.scaled);
+    if (H5D_CHUNK_IDX_EARRAY == udata_dst.common.layout->idx_type &&
+        udata_dst.common.layout->u.earray.unlim_dim > 0) {
+        hsize_t swizzled_coords[H5O_LAYOUT_NDIMS]; /* Scaled coordinates in the order of the index */
+
+        H5MM_memcpy(swizzled_coords, udata_dst.common.scaled,
+                    (udata_dst.common.layout->ndims - 1) * sizeof(swizzled_coords[0]));
+        H5VM_swizzle_coords(hsize_t, swizzled_coords, udata_dst.common.layout->u.earray.unlim_dim);
+        udata_dst.chunk_idx = H5VM_array_offset_pre(
+            udata_dst.common.layout->ndims - 1, udata_dst.common.layout->u.earray.swizzled_max_down_chunks,
+            swizzled_coords);
+    } /* end if */
+    else
+        udata_dst.chunk_idx =
+            H5VM_array_offset_pre(udata_dst.common.layout->ndims - 1,
+                                  udata_dst.common.layout->max_down_chunks, udata_dst.common.scaled);
 
     /* Allocate chunk in the file */
     if (H5D__chunk_file_alloc(udata->idx_info_dst, NULL, &udata_dst.chunk_block, &need_insert,
