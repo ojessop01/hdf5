@@ -142,6 +142,13 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed names of additional member files with the default family VFD configuration
+
+   With the default configuration of the family driver, for example with
+   `HDF5_DRIVER=family`, only the first member file got a number in its name. All of the
+   others used the original name, so data was overwritten when the file needed more than
+   two members.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
