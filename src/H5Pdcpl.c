@@ -951,7 +951,7 @@ H5P__dcrt_layout_cmp(const void *_layout1, const void *_layout2, size_t H5_ATTR_
                 HGOTO_DONE(1);
 
             /* Compare the chunk dims */
-            for (u = 0; u < layout1->u.chunk.ndims - 1; u++) {
+            for (u = 0; u < layout1->u.chunk.ndims; u++) {
                 if (layout1->u.chunk.dim[u] < layout2->u.chunk.dim[u])
                     HGOTO_DONE(-1);
                 if (layout1->u.chunk.dim[u] > layout2->u.chunk.dim[u])

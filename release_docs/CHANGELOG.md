@@ -102,6 +102,13 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed `H5Pequal()` ignoring the last chunk dimension
+
+   `H5Pequal()` did not compare the last chunk dimension of dataset creation property
+   lists, so lists that differed only there were reported as equal. It could also crash
+   when both lists had a chunked layout but no chunk dimensions. All chunk dimensions are
+   now compared.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
