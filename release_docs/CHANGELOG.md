@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Added the chunk iteration operation to `H5VLquery_optional()`
+
+   `H5VLquery_optional()` failed for `H5VL_NATIVE_DATASET_CHUNK_ITER`, which is supported
+   by the native VOL connector.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

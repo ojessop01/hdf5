@@ -2500,10 +2500,11 @@ error:
 static herr_t
 test_query_optional(void)
 {
-    hid_t    fapl_id  = H5I_INVALID_HID;
-    hid_t    file_id  = H5I_INVALID_HID;
-    hid_t    group_id = H5I_INVALID_HID;
-    hid_t    dtype_id = H5I_INVALID_HID;
+    hid_t    fapl_id        = H5I_INVALID_HID;
+    hid_t    file_id        = H5I_INVALID_HID;
+    hid_t    native_file_id = H5I_INVALID_HID;
+    hid_t    group_id       = H5I_INVALID_HID;
+    hid_t    dtype_id       = H5I_INVALID_HID;
     char     filename[NAME_LEN];
     uint64_t supported = 0;
 
@@ -2535,6 +2536,19 @@ test_query_optional(void)
     if (H5VLquery_optional(dtype_id, H5VL_SUBCLS_OBJECT, H5VL_NATIVE_OBJECT_GET_COMMENT, &supported) < 0)
         TEST_ERROR;
 
+    /* Test H5VLquery_optional with the chunk iteration operation of the native connector */
+    if ((native_file_id = H5Fcreate("native_query.h5", H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    supported = 0;
+    if (H5VLquery_optional(native_file_id, H5VL_SUBCLS_DATASET, H5VL_NATIVE_DATASET_CHUNK_ITER, &supported) <
+        0)
+        TEST_ERROR;
+    if (!(supported & H5VL_OPT_QUERY_SUPPORTED))
+        TEST_ERROR;
+    if (H5Fclose(native_file_id) < 0)
+        TEST_ERROR;
+    HDremove("native_query.h5");
+
     if (H5Gclose(group_id) < 0)
         TEST_ERROR;
 
@@ -2556,6 +2570,7 @@ test_query_optional(void)
 error:
     H5E_BEGIN_TRY
     {
+        H5Fclose(native_file_id);
         H5Gclose(group_id);
         H5Tclose(dtype_id);
         H5Fclose(file_id);
