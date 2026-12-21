@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed a stack buffer overflow in `H5Diterate()` for dataspaces with 32 dimensions
+
+   `H5Diterate()` wrote one element past the end of two arrays on the stack when the
+   dataspace had the maximum number of dimensions (`H5S_MAX_RANK`). The arrays are now
+   large enough.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
