@@ -1555,14 +1555,16 @@ H5I__iterate_cb(void *_item, void H5_ATTR_UNUSED *_key, void *_udata)
      * its reference count is positive.
      */
     if ((!udata->app_ref) || (info->app_count > 0)) {
-        H5I_type_t type = udata->obj_type;
-        void      *object;
+        H5I_type_t type       = udata->obj_type;
+        void      *object     = NULL;
         herr_t     cb_ret_val = FAIL;
 
         /* The stored object pointer might be an H5VL_object_t, in which
          * case we'll need to get the wrapped object struct (H5F_t *, etc.).
+         * There is no object yet for future IDs.
          */
-        object = H5I__unwrap(info->u.object, type);
+        if (!info->is_future)
+            object = H5I__unwrap(info->u.object, type);
 
         /* Invoke callback function */
         /* Prepare & restore library for user callback */
