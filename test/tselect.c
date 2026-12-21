@@ -16192,6 +16192,61 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_combine_hyperslab_disjoint(): Test H5Scombine_hyperslab
+**      with hyperslabs that don't overlap.
+**
+****************************************************************/
+static void
+test_combine_hyperslab_disjoint(void)
+{
+    hid_t         sid1, sid2, sid3;                        /* Dataspace IDs */
+    hsize_t       dims[2]   = {20, 10};                    /* Dataspace dimensions */
+    hsize_t       count[2]  = {1, 1};                      /* Number of blocks */
+    hsize_t       start1[2] = {1, 2}, block1[2] = {4, 3};  /* First hyperslab */
+    hsize_t       start2[2] = {10, 0}, block2[2] = {2, 5}; /* Second hyperslab */
+    H5S_seloper_t ops[5] = {H5S_SELECT_OR, H5S_SELECT_XOR, H5S_SELECT_AND, H5S_SELECT_NOTB,
+                            H5S_SELECT_NOTA}; /* Operations to test */
+    htri_t        same;                       /* Whether selections are the same */
+    hssize_t      npoints1, npoints2;         /* Number of elements selected */
+    unsigned      u;                          /* Local index variable */
+    herr_t        ret;                        /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing H5Scombine_hyperslab with disjoint hyperslabs\n"));
+
+    sid1 = H5Screate_simple(2, dims, NULL);
+    CHECK(sid1, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(sid1, H5S_SELECT_SET, start1, NULL, count, block1);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+    for (u = 0; u < 5; u++) {
+        sid2 = H5Scombine_hyperslab(sid1, ops[u], start2, NULL, count, block2);
+        CHECK(sid2, H5I_INVALID_HID, "H5Scombine_hyperslab");
+
+        /* H5Sselect_hyperslab should give the same result */
+        sid3 = H5Scopy(sid1);
+        CHECK(sid3, H5I_INVALID_HID, "H5Scopy");
+        ret = H5Sselect_hyperslab(sid3, ops[u], start2, NULL, count, block2);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+        npoints1 = H5Sget_select_npoints(sid2);
+        npoints2 = H5Sget_select_npoints(sid3);
+        VERIFY(npoints1, npoints2, "H5Sget_select_npoints");
+        same = H5Sselect_shape_same(sid2, sid3);
+        VERIFY(same, true, "H5Sselect_shape_same");
+
+        ret = H5Sclose(sid3);
+        CHECK(ret, FAIL, "H5Sclose");
+        ret = H5Sclose(sid2);
+        CHECK(ret, FAIL, "H5Sclose");
+    }
+
+    ret = H5Sclose(sid1);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_combine_hyperslab_disjoint() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16378,6 +16433,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test the consistency of internal data structures of selection */
     test_internal_consistency();
+
+    /* Test H5Scombine_hyperslab with disjoint hyperslabs */
+    test_combine_hyperslab_disjoint();
 
     /* Test irregular selection I/O */
     test_irreg_io();
