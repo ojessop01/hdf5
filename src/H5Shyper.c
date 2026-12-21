@@ -10271,10 +10271,21 @@ H5S_select_hyperslab(H5S_t *space, H5S_seloper_t op, const hsize_t start[], cons
                 int_count[unlim_dim] = tmp_count;
             } /* end if */
             if (opt_block != H5S_hyper_ones_g) {
-                assert(opt_block == int_block);
+                /* The block may point to the application's count */
+                if (opt_block != int_block) {
+                    H5MM_memcpy(int_block, opt_block, space->extent.rank * sizeof(hsize_t));
+                    opt_block = int_block;
+                } /* end if */
                 int_block[unlim_dim] = tmp_block;
             } /* end if */
-        }     /* end if */
+
+            /* Check for the new selection starting after the existing one ends */
+            if (tmp_count == 0 || tmp_block == 0) {
+                if (op == H5S_SELECT_AND && H5S_select_none(space) < 0)
+                    HGOTO_ERROR(H5E_DATASPACE, H5E_CANTSELECT, FAIL, "can't convert selection");
+                HGOTO_DONE(SUCCEED); /* For "not B", the selection stays the same */
+            }                        /* end if */
+        }                            /* end if */
 
         /* Check for a single block selected */
         single_block = true;
