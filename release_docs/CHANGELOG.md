@@ -142,6 +142,11 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed a crash in `H5Dfill()` with variable-length data and an empty selection
+
+   `H5Dfill()` crashed if the fill value had a variable-length datatype and no elements
+   were selected in the dataspace. It now does nothing, as for other datatypes.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer

@@ -177,6 +177,10 @@ H5D__fill(const void *fill, const H5T_t *fill_type, void *buf, const H5T_t *buf_
             nelmts = H5S_GET_SELECT_NPOINTS(space);
             H5_CHECK_OVERFLOW(nelmts, hsize_t, size_t);
 
+            /* Check for nothing to fill */
+            if (0 == nelmts)
+                HGOTO_DONE(SUCCEED);
+
             /* Allocate a temporary buffer */
             if (NULL == (tmp_buf = H5FL_BLK_MALLOC(type_conv, (size_t)nelmts * buf_size)))
                 HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL, "memory allocation failed");
