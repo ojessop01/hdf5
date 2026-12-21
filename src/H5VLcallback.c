@@ -50,9 +50,9 @@
  * VOL connector to open a given file with.
  */
 typedef struct H5VL_file_open_find_connector_t {
-    const char         *filename;
-    const H5VL_class_t *cls;
-    hid_t               fapl_id;
+    const char       *filename;
+    H5VL_connector_t *connector;
+    hid_t             fapl_id;
 } H5VL_file_open_find_connector_t;
 
 /* Typedef for common callback form of registered optional operations */
@@ -3788,11 +3788,11 @@ H5VL__file_open_find_connector_cb(H5PL_type_t H5_ATTR_UNUSED plugin_type,
 
     if (status >= 0 && is_accessible) {
         /* If the file was accessible with the current VOL connector, return
-         * the FAPL with that VOL connector set on it.
+         * the connector and the FAPL with that VOL connector set on it.
          */
-        udata->fapl_id = fapl_id;
-        udata->cls     = cls;
-        ret_value      = H5_ITER_STOP;
+        udata->fapl_id   = fapl_id;
+        udata->connector = connector;
+        ret_value        = H5_ITER_STOP;
     }
 
 done:
@@ -3815,6 +3815,10 @@ done:
  * Note:	Does not have a 'static' version of the routine, since there's
  *		no objects in the container before this operation completes.
  *
+ *		If the file was opened with a VOL connector plugin instead of
+ *		CONNECTOR, *PLUGIN_CONNECTOR is set to it, and the caller must
+ *		release the reference to it with H5VL_conn_dec_rc.
+ *
  * Return:      Success: Pointer to file.
  *		Failure: NULL
  *
@@ -3822,11 +3826,14 @@ done:
  */
 void *
 H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hid_t fapl_id, hid_t dxpl_id,
-               void **req)
+               void **req, H5VL_connector_t **plugin_connector)
 {
     void *ret_value = NULL; /* Return value */
 
     FUNC_ENTER_NOAPI(NULL)
+
+    assert(plugin_connector);
+    *plugin_connector = NULL;
 
     /* Call the corresponding internal VOL routine */
     if (NULL == (ret_value = H5VL__file_open(connector->cls, name, flags, fapl_id, dxpl_id, req))) {
@@ -3843,9 +3850,9 @@ H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hi
             H5VL_file_open_find_connector_t find_connector_ud;
             herr_t                          iter_ret;
 
-            find_connector_ud.filename = name;
-            find_connector_ud.cls      = NULL;
-            find_connector_ud.fapl_id  = fapl_id;
+            find_connector_ud.filename  = name;
+            find_connector_ud.connector = NULL;
+            find_connector_ud.fapl_id   = fapl_id;
 
             iter_ret = H5PL_iterate(H5PL_ITER_TYPE_VOL, H5VL__file_open_find_connector_cb,
                                     (void *)&find_connector_ud);
@@ -3856,11 +3863,18 @@ H5VL_file_open(H5VL_connector_t *connector, const char *name, unsigned flags, hi
                 /* If one of the available VOL connector plugins is
                  * able to open the file, open the file with it.
                  */
-                if (NULL == (ret_value = H5VL__file_open(find_connector_ud.cls, name, flags,
+                if (NULL == (ret_value = H5VL__file_open(find_connector_ud.connector->cls, name, flags,
                                                          find_connector_ud.fapl_id, dxpl_id, req)))
-                    HGOTO_ERROR(H5E_VOL, H5E_CANTOPENOBJ, NULL,
-                                "can't open file '%s' with VOL connector '%s'", name,
-                                find_connector_ud.cls->name);
+                    HERROR(H5E_VOL, H5E_CANTOPENOBJ, "can't open file '%s' with VOL connector '%s'", name,
+                           find_connector_ud.connector->cls->name);
+                else
+                    *plugin_connector = find_connector_ud.connector;
+
+                /* Release the FAPL for the plugin, and its connector if it isn't returned */
+                if (H5I_dec_app_ref(find_connector_ud.fapl_id) < 0)
+                    HDONE_ERROR(H5E_PLIST, H5E_CANTCLOSEOBJ, NULL, "can't close fapl");
+                if (NULL == ret_value && H5VL_conn_dec_rc(find_connector_ud.connector) < 0)
+                    HDONE_ERROR(H5E_ID, H5E_CANTCLOSEOBJ, NULL, "can't close VOL connector");
             }
             else
                 /* Otherwise, if no VOL connectors are available, throw
