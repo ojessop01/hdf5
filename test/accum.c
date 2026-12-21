@@ -50,6 +50,7 @@ unsigned test_accum_adjust(H5F_t *f);
 unsigned test_read_after(H5F_t *f);
 unsigned test_free(H5F_t *f);
 unsigned test_big(H5F_t *f);
+unsigned test_big_read_overlap(H5F_t *f);
 unsigned test_random_write(H5F_t *f);
 unsigned test_swmr_write_big(bool newest_format);
 
@@ -131,6 +132,7 @@ main(void)
     nerrors += test_read_after(f);
     nerrors += test_free(f);
     nerrors += test_big(f);
+    nerrors += test_big_read_overlap(f);
     nerrors += test_random_write(f);
 
     /* Pop API context */
@@ -1884,6 +1886,64 @@ error:
 
     return 1;
 } /* end test_big() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_big_read_overlap
+ *
+ * Purpose:     Test a large read that doesn't start at address zero and ends
+ *              in the dirty region of the accumulator.
+ *
+ * Return:      Success: SUCCEED
+ *              Failure: FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+unsigned
+test_big_read_overlap(H5F_t *f)
+{
+    uint8_t *wbuf = NULL, *rbuf = NULL; /* Buffers for writing & reading */
+
+    TESTING("large metadata read that ends in dirty region");
+
+    if (NULL == (wbuf = (uint8_t *)malloc((size_t)BIG_BUF_SIZE)))
+        TEST_ERROR;
+    if (NULL == (rbuf = (uint8_t *)calloc((size_t)1, (size_t)BIG_BUF_SIZE)))
+        TEST_ERROR;
+    for (size_t u = 0; u < BIG_BUF_SIZE; u++)
+        wbuf[u] = (uint8_t)(u % 251);
+
+    /* Write the data to the file, and make the 1024 bytes around the end of the read dirty */
+    if (accum_write(4096, BIG_BUF_SIZE, wbuf) < 0)
+        FAIL_STACK_ERROR;
+    if (accum_reset(f) < 0)
+        FAIL_STACK_ERROR;
+    memset(wbuf + (BIG_BUF_SIZE - 512), 1, (size_t)512);
+    if (accum_write(4096 + BIG_BUF_SIZE - 512, 512, wbuf + (BIG_BUF_SIZE - 512)) < 0)
+        FAIL_STACK_ERROR;
+    if (accum_write(4096 + BIG_BUF_SIZE, 512, wbuf + (BIG_BUF_SIZE - 512)) < 0)
+        FAIL_STACK_ERROR;
+
+    if (accum_read(4096, BIG_BUF_SIZE, rbuf) < 0)
+        FAIL_STACK_ERROR;
+    if (memcmp(wbuf, rbuf, (size_t)BIG_BUF_SIZE) != 0)
+        TEST_ERROR;
+
+    if (accum_reset(f) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+
+    free(wbuf);
+    free(rbuf);
+
+    return 0;
+
+error:
+    free(wbuf);
+    free(rbuf);
+
+    return 1;
+} /* test_big_read_overlap */
 
 /*-------------------------------------------------------------------------
  * Function:    test_random_write
