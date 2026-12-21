@@ -102,6 +102,11 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed a use-after-free after removing the last event from an event set
+
+   If the last operation that was added to an event set completed before the others,
+   adding another operation used freed memory.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
