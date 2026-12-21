@@ -5867,6 +5867,72 @@ error:
 } /* end test_selection_io() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_family_default_name
+ *
+ * Purpose:     Tests the names of the member files if the default
+ *              configuration of the family driver is used with a file name
+ *              that has no printf-style format.
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_family_default_name(void)
+{
+    const char *filename   = "family_default_name.h5";
+    const char *members[3] = {"family_default_name-000000.h5", "family_default_name-000001.h5",
+                              "family_default_name-000002.h5"};
+    hid_t       fapl_id    = H5I_INVALID_HID;
+    H5FD_t     *file       = NULL;
+
+    TESTING("FAMILY file driver member names with default configuration");
+
+    HDremove(filename);
+
+    if ((fapl_id = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_driver(fapl_id, H5FD_FAMILY, NULL) < 0)
+        TEST_ERROR;
+
+    /* Extend the file to 3 members of up to 100 MiB, without writing any data */
+    if (NULL ==
+        (file = H5FDopen(filename, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl_id, HADDR_UNDEF)))
+        TEST_ERROR;
+    if (H5FDset_eoa(file, H5FD_MEM_DRAW, (haddr_t)250 * 1024 * 1024) < 0)
+        TEST_ERROR;
+    if (H5FDclose(file) < 0)
+        TEST_ERROR;
+    file = NULL;
+
+    if (0 == HDaccess(filename, F_OK))
+        TEST_ERROR;
+    for (int i = 0; i < 3; i++)
+        if (HDremove(members[i]) < 0)
+            TEST_ERROR;
+
+    if (H5Pclose(fapl_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        if (file)
+            H5FDclose(file);
+        H5Pclose(fapl_id);
+    }
+    H5E_END_TRY
+    HDremove(filename);
+    for (int i = 0; i < 3; i++)
+        HDremove(members[i]);
+
+    return FAIL;
+} /* end test_family_default_name() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests the basic features of Virtual File Drivers
@@ -5905,6 +5971,7 @@ main(void)
     nerrors += test_family() < 0 ? 1 : 0;
     nerrors += test_family_compat() < 0 ? 1 : 0;
     nerrors += test_family_member_fapl() < 0 ? 1 : 0;
+    nerrors += test_family_default_name() < 0 ? 1 : 0;
     nerrors += test_multi() < 0 ? 1 : 0;
     nerrors += test_multi_compat() < 0 ? 1 : 0;
     nerrors += test_log() < 0 ? 1 : 0;
