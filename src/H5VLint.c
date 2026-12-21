@@ -1709,7 +1709,7 @@ H5VL__get_connector_name(const H5VL_connector_t *connector, char *name /*out*/, 
     assert(connector);
 
     len = strlen(connector->cls->name);
-    if (name) {
+    if (name && size > 0) {
         strncpy(name, connector->cls->name, size);
         if (len >= size)
             name[size - 1] = '\0';

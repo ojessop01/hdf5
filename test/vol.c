@@ -2310,6 +2310,13 @@ test_get_vol_name(void)
     if ((file_id = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id)) < 0)
         TEST_ERROR;
 
+    /* With a size of zero, nothing should be written before the buffer */
+    strcpy(vol_name, "abc");
+    if (H5VLget_connector_name(file_id, vol_name + 2, 0) < 0)
+        TEST_ERROR;
+    if (strcmp(vol_name, "abc") != 0)
+        TEST_ERROR;
+
     if (H5VLget_connector_name(file_id, vol_name, NAME_LEN) < 0)
         TEST_ERROR;
 
