@@ -8405,6 +8405,94 @@ test_deprec(const char *driver_name)
 
 /****************************************************************
 **
+**  test_align_userblock(): Test that objects are aligned when they
+**      are allocated from free space in a file with a user block.
+**
+****************************************************************/
+static void
+test_align_userblock(void)
+{
+    char    filename[FILENAME_LEN];                  /* Filename to use */
+    hid_t   fid;                                     /* File ID */
+    hid_t   fcpl, fapl, dcpl;                        /* Property list IDs */
+    hid_t   big_sid, sid;                            /* Dataspace IDs */
+    hid_t   did;                                     /* Dataset ID */
+    hsize_t big_dims[1] = {16384}, dims[1] = {4096}; /* Dataset dimensions */
+    haddr_t addr;                                    /* Dataset address */
+    herr_t  ret;                                     /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing alignment of free space with a user block\n"));
+
+    h5_fixname(FILE1, H5P_DEFAULT, filename, sizeof filename);
+
+    /* Create a file with a user block. The alignment is only set when the file is opened again,
+     * because it has to be a divisor of the size of the user block at file creation.
+     */
+    fcpl = H5Pcreate(H5P_FILE_CREATE);
+    CHECK(fcpl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_userblock(fcpl, (hsize_t)512);
+    CHECK(ret, FAIL, "H5Pset_userblock");
+    fid = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, H5P_DEFAULT);
+    CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_alignment(fapl, (hsize_t)1024, (hsize_t)4096);
+    CHECK(ret, FAIL, "H5Pset_alignment");
+    fid = H5Fopen(filename, H5F_ACC_RDWR, fapl);
+    CHECK(fid, H5I_INVALID_HID, "H5Fopen");
+
+    dcpl = H5Pcreate(H5P_DATASET_CREATE);
+    CHECK(dcpl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_alloc_time(dcpl, H5D_ALLOC_TIME_EARLY);
+    CHECK(ret, FAIL, "H5Pset_alloc_time");
+    big_sid = H5Screate_simple(1, big_dims, NULL);
+    CHECK(big_sid, H5I_INVALID_HID, "H5Screate_simple");
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    /* Create two datasets, and delete the first one to have free space in the file */
+    did = H5Dcreate2(fid, "big", H5T_NATIVE_UCHAR, big_sid, H5P_DEFAULT, dcpl, H5P_DEFAULT);
+    CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+    ret = H5Dclose(did);
+    CHECK(ret, FAIL, "H5Dclose");
+    did = H5Dcreate2(fid, "last", H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT);
+    CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+    addr = H5Dget_offset(did);
+    VERIFY(addr % 4096, 0, "H5Dget_offset");
+    ret = H5Dclose(did);
+    CHECK(ret, FAIL, "H5Dclose");
+    ret = H5Ldelete(fid, "big", H5P_DEFAULT);
+    CHECK(ret, FAIL, "H5Ldelete");
+
+    /* The new dataset uses the free space, and should be aligned as well */
+    did = H5Dcreate2(fid, "new", H5T_NATIVE_UCHAR, sid, H5P_DEFAULT, dcpl, H5P_DEFAULT);
+    CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+    VERIFY(H5Dget_offset(did) < addr, true, "H5Dget_offset");
+    addr = H5Dget_offset(did);
+    VERIFY(addr % 4096, 0, "H5Dget_offset");
+    ret = H5Dclose(did);
+    CHECK(ret, FAIL, "H5Dclose");
+
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(big_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Pclose(dcpl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Pclose(fcpl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+} /* test_align_userblock() */
+
+/****************************************************************
+**
 **  test_file(): Main low-level file I/O test routine.
 **
 ****************************************************************/
@@ -8472,6 +8560,10 @@ test_file(void H5_ATTR_UNUSED *params)
                                 /* Setup for multi/split drivers are there already */
     test_sects_freespace(driver_name, false); /* Test file public routine H5Fget_free_sections() */
                                               /* Skipped testing for multi/split drivers */
+
+    if (driver_is_default_compatible) {
+        test_align_userblock(); /* Test alignment of free space in a file with a user block */
+    }
 
     if (driver_is_default_compatible) {
         test_filespace_compatible(); /* Test compatibility for file space management */
