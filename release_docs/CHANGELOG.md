@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed the length returned by `H5Rget_file_name()` for external references
+
+   For references to objects in other files, the returned length included the null
+   terminator, and was the size of the buffer if the buffer was too small. It is now the
+   length of the name.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

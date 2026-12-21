@@ -3034,7 +3034,9 @@ test_reference_external(void)
     hid_t     sid     = H5I_INVALID_HID;
     H5R_ref_t ref_rbuf[SPACE1_DIM1]; /* Buffer read from disk */
     unsigned  rbuf[SPACE1_DIM1];
-    unsigned  i; /* Local index variables */
+    unsigned  i;           /* Local index variables */
+    char      namebuf[64]; /* Buffer for file name */
+    ssize_t   namelen;     /* Length of file name */
 
     /* Output message about test being performed */
     MESSAGE(5, ("Testing External References Functions\n"));
@@ -3052,6 +3054,16 @@ test_reference_external(void)
     /* Read selection from disk */
     ret = H5Dread(dataset, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, ref_rbuf);
     CHECK(ret, FAIL, "H5Dread");
+
+    /* Check file name for reference, without a buffer, with a buffer, and with one that is too small */
+    namelen = H5Rget_file_name(&ref_rbuf[0], NULL, 0);
+    VERIFY(namelen, strlen(FILE_REF_EXT1), "H5Rget_file_name");
+    namelen = H5Rget_file_name(&ref_rbuf[0], namebuf, sizeof(namebuf));
+    VERIFY(namelen, strlen(FILE_REF_EXT1), "H5Rget_file_name");
+    VERIFY(strcmp(namebuf, FILE_REF_EXT1), 0, "H5Rget_file_name");
+    namelen = H5Rget_file_name(&ref_rbuf[0], namebuf, (size_t)5);
+    VERIFY(namelen, strlen(FILE_REF_EXT1), "H5Rget_file_name");
+    VERIFY(strlen(namebuf), 4, "H5Rget_file_name");
 
     /* Open attribute on dataset object */
     attr = H5Ropen_attr(&ref_rbuf[0], H5P_DEFAULT, H5P_DEFAULT);

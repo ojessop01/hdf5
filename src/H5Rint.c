@@ -779,7 +779,7 @@ done:
 ssize_t
 H5R__get_file_name(const H5R_ref_priv_t *ref, char *buf, size_t size)
 {
-    size_t  copy_len;
+    size_t  file_name_len;
     ssize_t ret_value = -1; /* Return value */
 
     FUNC_ENTER_PACKAGE
@@ -792,16 +792,16 @@ H5R__get_file_name(const H5R_ref_priv_t *ref, char *buf, size_t size)
         HGOTO_ERROR(H5E_REFERENCE, H5E_ARGS, (-1), "no filename available for that reference");
 
     /* Get the file name length */
-    copy_len = strlen(ref->info.obj.filename);
-    assert(copy_len <= H5R_MAX_STRING_LEN);
+    file_name_len = strlen(ref->info.obj.filename);
+    assert(file_name_len <= H5R_MAX_STRING_LEN);
 
     /* Copy the file name */
     if (buf) {
-        copy_len = MIN(copy_len, size - 1);
+        size_t copy_len = MIN(file_name_len, size - 1);
         H5MM_memcpy(buf, ref->info.obj.filename, copy_len);
         buf[copy_len] = '\0';
     }
-    ret_value = (ssize_t)(copy_len + 1);
+    ret_value = (ssize_t)file_name_len;
 
 done:
     FUNC_LEAVE_NOAPI(ret_value)
