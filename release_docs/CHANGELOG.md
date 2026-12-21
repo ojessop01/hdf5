@@ -129,6 +129,11 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed the file lock being removed when `H5Fstart_swmr_write()` fails
+
+   If `H5Fstart_swmr_write()` failed, the file stayed open but was no longer locked, so
+   another process could open it for writing.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and

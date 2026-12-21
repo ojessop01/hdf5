@@ -4056,8 +4056,8 @@ done:
             HDONE_ERROR(H5E_FILE, H5E_CANTFLUSH, FAIL, "unable to flush superblock");
     } /* end if */
 
-    /* Unlock the file */
-    if (H5F_USE_FILE_LOCKING(f))
+    /* Unlock the file, but not after a failure since it's still open without SWMR access then */
+    if (ret_value >= 0 && H5F_USE_FILE_LOCKING(f))
         if (H5FD_unlock(f->shared->lf) < 0)
             HDONE_ERROR(H5E_FILE, H5E_CANTUNLOCKFILE, FAIL, "unable to unlock the file");
 
