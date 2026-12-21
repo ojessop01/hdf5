@@ -510,6 +510,128 @@ error:
 } /* end test_direct_chunk_overwrite_data() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_direct_chunk_overwrite_mask
+ *
+ * Purpose:     Test overwriting a chunk with one of the same size but a
+ *              different filter mask, for each type of chunk index
+ *
+ * Return:      Success:    0
+ *              Failure:    1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_direct_chunk_overwrite_mask(void)
+{
+    const char   *filename      = "direct_chunk_mask.h5";
+    const hsize_t dims[2]       = {4, 4};
+    const hsize_t chunk_dims[2] = {4, 2};
+    const hsize_t offset[2]     = {0, 0};
+    /* Maximum dimensions for the fixed array, extensible array and version 2 B-tree indexes.  All of
+     * them use a version 1 B-tree in the earliest format. */
+    const hsize_t max_dims[3][2] = {{4, 4}, {H5S_UNLIMITED, 4}, {H5S_UNLIMITED, H5S_UNLIMITED}};
+    int           wdata[4][4], rdata[4][4], chunk[4][2];
+    unsigned      filter_mask;
+    haddr_t       addr;
+    hsize_t       size;
+    hid_t         fapl_id = H5I_INVALID_HID, dcpl_id = H5I_INVALID_HID;
+    hid_t         fid = H5I_INVALID_HID, sid = H5I_INVALID_HID, did = H5I_INVALID_HID;
+
+    TESTING("changing the filter mask with H5Dwrite_chunk");
+
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++)
+            wdata[i][j] = 1000 * i + j;
+        for (int j = 0; j < 2; j++)
+            chunk[i][j] = -(1000 * i + j);
+    }
+
+    if ((fapl_id = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        FAIL_STACK_ERROR;
+
+    /* The shuffle filter doesn't change the size of the chunk */
+    if ((dcpl_id = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_chunk(dcpl_id, 2, chunk_dims) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_shuffle(dcpl_id) < 0)
+        FAIL_STACK_ERROR;
+
+    for (int latest = 0; latest < 2; latest++) {
+        if (H5Pset_libver_bounds(fapl_id, latest ? H5F_LIBVER_LATEST : H5F_LIBVER_EARLIEST,
+                                 H5F_LIBVER_LATEST) < 0)
+            FAIL_STACK_ERROR;
+
+        for (int i = 0; i < 3; i++) {
+            if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id)) < 0)
+                FAIL_STACK_ERROR;
+            if ((sid = H5Screate_simple(2, dims, max_dims[i])) < 0)
+                FAIL_STACK_ERROR;
+            if ((did = H5Dcreate2(fid, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, dcpl_id, H5P_DEFAULT)) < 0)
+                FAIL_STACK_ERROR;
+
+            /* Write all chunks with the filter, then replace the first one without using the filter */
+            if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata) < 0)
+                FAIL_STACK_ERROR;
+            if (H5Dflush(did) < 0)
+                FAIL_STACK_ERROR;
+            if (H5Dwrite_chunk(did, H5P_DEFAULT, 0x1, offset, sizeof(chunk), chunk) < 0)
+                FAIL_STACK_ERROR;
+
+            /* Check the dataset before and after reopening it */
+            for (int reopen = 0; reopen < 2; reopen++) {
+                if (reopen) {
+                    if (H5Dclose(did) < 0)
+                        FAIL_STACK_ERROR;
+                    if ((did = H5Dopen2(fid, "dset", H5P_DEFAULT)) < 0)
+                        FAIL_STACK_ERROR;
+                }
+
+                if (H5Dget_chunk_info_by_coord(did, offset, &filter_mask, &addr, &size) < 0)
+                    FAIL_STACK_ERROR;
+                if (filter_mask != 0x1)
+                    TEST_ERROR;
+                if (H5Dread(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+                    FAIL_STACK_ERROR;
+                for (int row = 0; row < 4; row++)
+                    for (int col = 0; col < 4; col++)
+                        if (rdata[row][col] != (col < 2 ? chunk[row][col] : wdata[row][col]))
+                            TEST_ERROR;
+            }
+
+            if (H5Dclose(did) < 0)
+                FAIL_STACK_ERROR;
+            if (H5Sclose(sid) < 0)
+                FAIL_STACK_ERROR;
+            if (H5Fclose(fid) < 0)
+                FAIL_STACK_ERROR;
+        }
+    }
+
+    if (H5Pclose(dcpl_id) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl_id) < 0)
+        FAIL_STACK_ERROR;
+    HDremove(filename);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Fclose(fid);
+        H5Pclose(dcpl_id);
+        H5Pclose(fapl_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* end test_direct_chunk_overwrite_mask() */
+
+/*-------------------------------------------------------------------------
  * Function:    test_skip_compress_write1
  *
  * Purpose:    Test skipping compression filter when it is the only filter
@@ -2957,6 +3079,7 @@ main(void)
     nerrors += test_skip_compress_write2(file_id);
     nerrors += test_data_conv(file_id);
     nerrors += test_invalid_parameters(file_id);
+    nerrors += test_direct_chunk_overwrite_mask();
 
     /* Test direct chunk read */
 #ifdef H5_HAVE_FILTER_DEFLATE
