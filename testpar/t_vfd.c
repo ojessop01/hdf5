@@ -6198,6 +6198,78 @@ test_selection_io(int mpi_rank, int mpi_size)
  *-------------------------------------------------------------------------
  */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_vector_read_large()
+ *
+ * Purpose:     Test an independent vector read of an element with 2 GiB,
+ *              followed by a small one. Only the first process does this,
+ *              because of the memory that is needed.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+test_vector_read_large(int mpi_rank)
+{
+    const char *filename   = "mpio_vector_large.h5";
+    size_t      large_size = (size_t)1 << 31;
+    H5FD_mem_t  types[2]   = {H5FD_MEM_DRAW, H5FD_MEM_DRAW};
+    haddr_t     addrs[2]   = {32, 0};
+    size_t      sizes[2]   = {large_size, 16};
+    char        wbuf[64];
+    char        rbuf[64];
+    void       *bufs[2];
+    hid_t       fapl_id;
+    H5FD_t     *lf;
+    bool        pass = true;
+
+    if (mpi_rank != 0) {
+        MPI_Barrier(comm);
+        return;
+    }
+
+    TESTING("independent vector read with a large element");
+
+    if (NULL == (bufs[0] = malloc(large_size))) {
+        SKIPPED();
+        puts("    Not enough memory.");
+        MPI_Barrier(comm);
+        return;
+    }
+    bufs[1] = rbuf;
+
+    fapl_id = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY((fapl_id >= 0), "H5Pcreate succeeded");
+    VRFY((H5Pset_fapl_mpio(fapl_id, MPI_COMM_SELF, info) >= 0), "H5Pset_fapl_mpio succeeded");
+    lf = H5FDopen(filename, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl_id, HADDR_UNDEF);
+    VRFY((lf != NULL), "H5FDopen succeeded");
+    VRFY((H5FDset_eoa(lf, H5FD_MEM_DRAW, (haddr_t)large_size + 1024) >= 0), "H5FDset_eoa succeeded");
+    memset(wbuf, 1, sizeof(wbuf));
+    VRFY((H5FDwrite(lf, H5FD_MEM_DRAW, H5P_DEFAULT, (haddr_t)0, sizeof(wbuf), wbuf) >= 0),
+         "H5FDwrite succeeded");
+
+    /* Only the first 16 bytes of the small buffer should change */
+    memset(rbuf, 2, sizeof(rbuf));
+    VRFY((H5FDread_vector(lf, H5P_DEFAULT, 2, types, addrs, sizes, bufs) >= 0), "H5FDread_vector succeeded");
+    for (int i = 0; i < 64; i++)
+        if (rbuf[i] != (i < 16 ? 1 : 2))
+            pass = false;
+
+    VRFY((H5FDclose(lf) >= 0), "H5FDclose succeeded");
+    HDremove(filename);
+    VRFY((H5Pclose(fapl_id) >= 0), "H5Pclose succeeded");
+    free(bufs[0]);
+
+    if (pass)
+        PASSED();
+    else {
+        H5_FAILED();
+        nerrors++;
+    }
+    MPI_Barrier(comm);
+} /* test_vector_read_large() */
+
 int
 main(int argc, char **argv)
 {
@@ -6267,6 +6339,8 @@ main(int argc, char **argv)
     }
 
     test_vector_io(mpi_rank, mpi_size);
+
+    test_vector_read_large(mpi_rank);
 
 #ifdef H5_HAVE_SUBFILING_VFD
 
