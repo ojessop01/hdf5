@@ -4467,6 +4467,105 @@ error:
 } /* end test_multisharedclose() */
 
 /*-------------------------------------------------------------------------
+ * Function:	test_reopen_cycle
+ *
+ * Purpose:	Test that a mount that would introduce a cycle fails if the
+ *		files were reopened, and that a valid one doesn't.
+ *
+ * Return:	Success:	0
+ *
+ *		Failure:	number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_reopen_cycle(hid_t fapl)
+{
+    hid_t  file1 = H5I_INVALID_HID, file2 = H5I_INVALID_HID, file3 = H5I_INVALID_HID;
+    hid_t  file1b = H5I_INVALID_HID, file2b = H5I_INVALID_HID, grp = H5I_INVALID_HID;
+    char   filename1[1024], filename2[1024], filename3[1024];
+    herr_t status;
+
+    TESTING("mount cycle with reopened files");
+    h5_fixname(FILENAME[0], fapl, filename1, sizeof filename1);
+    h5_fixname(FILENAME[1], fapl, filename2, sizeof filename2);
+    h5_fixname(FILENAME[2], fapl, filename3, sizeof filename3);
+
+    if ((file1 = H5Fopen(filename1, H5F_ACC_RDWR, fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if ((file2 = H5Fopen(filename2, H5F_ACC_RDWR, fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if ((file3 = H5Fopen(filename3, H5F_ACC_RDWR, fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if ((file1b = H5Freopen(file1)) < 0)
+        FAIL_STACK_ERROR;
+    if ((file2b = H5Freopen(file2)) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Create the mount points */
+    if ((grp = H5Gcreate2(file1, "/cycle", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Gclose(grp) < 0)
+        FAIL_STACK_ERROR;
+    if ((grp = H5Gcreate2(file2, "/cycle", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Gclose(grp) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Mount file 1 on file 2, and then file 2 on file 1 with the other IDs */
+    if (H5Fmount(file2, "/cycle", file1, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+    H5E_BEGIN_TRY
+    {
+        status = H5Fmount(file1b, "/cycle", file2b, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    if (status >= 0) {
+        H5_FAILED();
+        puts("    Mounting a file on one of its descendants should have failed.");
+        H5Funmount(file1b, "/cycle");
+        goto error;
+    }
+
+    /* Another file can be mounted there */
+    if (H5Fmount(file1b, "/cycle", file3, H5P_DEFAULT) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fflush(file2, H5F_SCOPE_GLOBAL) < 0)
+        FAIL_STACK_ERROR;
+
+    if (H5Funmount(file1b, "/cycle") < 0)
+        FAIL_STACK_ERROR;
+    if (H5Funmount(file2, "/cycle") < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(file1b) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(file2b) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(file1) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(file2) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Fclose(file3) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Gclose(grp);
+        H5Fclose(file1b);
+        H5Fclose(file2b);
+        H5Fclose(file1);
+        H5Fclose(file2);
+        H5Fclose(file3);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_reopen_cycle() */
+
+/*-------------------------------------------------------------------------
  * Function:	main
  *
  * Purpose:	Test file mounting
@@ -4519,6 +4618,7 @@ main(void)
     nerrors += test_sharedacc(fapl);
     nerrors += test_sharedclose(fapl);
     nerrors += test_multisharedclose(fapl);
+    nerrors += test_reopen_cycle(fapl);
 
     /* Verify symbol table messages are cached */
     nerrors += (h5_verify_cached_stabs(FILENAME, fapl) < 0 ? 1 : 0);
