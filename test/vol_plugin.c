@@ -21,6 +21,8 @@
 
 #include "h5test.h"
 
+#include "H5PLprivate.h" /* Plugins */
+
 #include "null_vol_connector.h"
 
 /*-------------------------------------------------------------------------
@@ -326,6 +328,71 @@ error:
 } /* end test_getters() */
 
 /*-------------------------------------------------------------------------
+ * Function:    iterate_cb()
+ *
+ * Purpose:     Callback for H5PL_iterate() that counts the plugins.
+ *
+ * Return:      H5_ITER_CONT
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+iterate_cb(H5PL_type_t H5_ATTR_UNUSED plugin_type, const void H5_ATTR_UNUSED *plugin_info, void *op_data)
+{
+    (*(unsigned *)op_data)++;
+
+    return H5_ITER_CONT;
+} /* end iterate_cb() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_iterate_loading_state()
+ *
+ * Purpose:     Tests if VOL connector plugins are ignored when iterating
+ *              over the available plugins if they are disabled.
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_iterate_loading_state(void)
+{
+    unsigned state;     /* Original loading state */
+    unsigned count = 0; /* Number of plugins */
+
+    TESTING("iteration with disabled VOL connector plugins");
+
+    if (H5PLget_loading_state(&state) < 0)
+        TEST_ERROR;
+
+    /* The null VOL connector should be found by default */
+    if (H5PL_iterate(H5PL_ITER_TYPE_VOL, iterate_cb, &count) < 0)
+        TEST_ERROR;
+    if (0 == count)
+        TEST_ERROR;
+
+    /* Disable VOL connector plugins */
+    if (H5PLset_loading_state(state & ~(unsigned)H5PL_VOL_PLUGIN) < 0)
+        TEST_ERROR;
+    count = 0;
+    if (H5PL_iterate(H5PL_ITER_TYPE_VOL, iterate_cb, &count) < 0)
+        TEST_ERROR;
+    if (count != 0)
+        TEST_ERROR;
+
+    if (H5PLset_loading_state(state) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5PLset_loading_state(state);
+    return FAIL;
+
+} /* end test_iterate_loading_state() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests VOL connector plugin operations
@@ -347,6 +414,7 @@ main(void)
     nerrors += test_registration_by_value() < 0 ? 1 : 0;
     nerrors += test_multiple_registration() < 0 ? 1 : 0;
     nerrors += test_getters() < 0 ? 1 : 0;
+    nerrors += test_iterate_loading_state() < 0 ? 1 : 0;
 
     if (nerrors) {
         printf("***** %d VOL connector plugin TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
