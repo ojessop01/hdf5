@@ -6352,14 +6352,16 @@ test_scaleoffset_float_fullprec(hid_t fapl)
     hid_t         space         = H5I_INVALID_HID;
     hid_t         dc            = H5I_INVALID_HID;
     hid_t         dataset       = H5I_INVALID_HID;
-    const hsize_t size[1]       = {8};
+    const hsize_t size[1]       = {16};
     const hsize_t chunk_size[1] = {8};
     /* Include very large positive and negative magnitudes so that, after the
      * decimal scaling factor is applied, the span exceeds the range of the
      * backing integer type and the filter must store values at full precision.
+     * In the second chunk, all of the values overflow when they're scaled.
      */
-    float  orig_data[8] = {-1.0e30F, 1.0e30F, 0.0F, -1.0F, 1.0F, 12345.0F, -54321.0F, 100.0F};
-    float  new_data[8];
+    float  orig_data[16] = {-1.0e30F, 1.0e30F, 0.0F,    -1.0F,   1.0F,    12345.0F, -54321.0F, 100.0F,
+                            1.0e38F,  1.5e38F, 2.0e38F, 2.5e38F, 3.0e38F, 1.0e38F,  1.0e37F,   3.4e38F};
+    float  new_data[16];
     size_t i;
 
     TESTING("    scaleoffset float full-precision round-trip");

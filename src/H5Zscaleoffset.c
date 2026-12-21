@@ -450,25 +450,28 @@ done:
     }
 
 /* Check and handle special situation for floating-point type */
+/* (The scaled values can overflow to infinity, in which case their difference may be NaN and
+ * all comparisons with it are false.)
+ */
 #define H5Z_scaleoffset_check_3(i, type, pow_fun, round_fun, max, min, minbits, D_val)                       \
     {                                                                                                        \
         if (sizeof(type) == sizeof(int)) {                                                                   \
-            if (round_fun(max * pow_fun((type)10, (type)D_val) - min * pow_fun((type)10, (type)D_val)) >     \
-                pow_fun((type)2, (type)(sizeof(int) * 8 - 1))) {                                             \
+            if (!(round_fun(max * pow_fun((type)10, (type)D_val) - min * pow_fun((type)10, (type)D_val)) <=  \
+                  pow_fun((type)2, (type)(sizeof(int) * 8 - 1)))) {                                          \
                 *minbits = sizeof(int) * 8;                                                                  \
                 goto done;                                                                                   \
             }                                                                                                \
         }                                                                                                    \
         else if (sizeof(type) == sizeof(long)) {                                                             \
-            if (round_fun(max * pow_fun((type)10, (type)D_val) - min * pow_fun((type)10, (type)D_val)) >     \
-                pow_fun((type)2, (type)(sizeof(long) * 8 - 1))) {                                            \
+            if (!(round_fun(max * pow_fun((type)10, (type)D_val) - min * pow_fun((type)10, (type)D_val)) <=  \
+                  pow_fun((type)2, (type)(sizeof(long) * 8 - 1)))) {                                         \
                 *minbits = sizeof(long) * 8;                                                                 \
                 goto done;                                                                                   \
             }                                                                                                \
         }                                                                                                    \
         else if (sizeof(type) == sizeof(long long)) {                                                        \
-            if (round_fun(max * pow_fun((type)10, (type)D_val) - min * pow_fun((type)10, (type)D_val)) >     \
-                pow_fun((type)2, (type)(sizeof(long long) * 8 - 1))) {                                       \
+            if (!(round_fun(max * pow_fun((type)10, (type)D_val) - min * pow_fun((type)10, (type)D_val)) <=  \
+                  pow_fun((type)2, (type)(sizeof(long long) * 8 - 1)))) {                                    \
                 *minbits = sizeof(long long) * 8;                                                            \
                 goto done;                                                                                   \
             }                                                                                                \
