@@ -5629,6 +5629,148 @@ error:
 
 /****************************************************************
 **
+**  test_file_lock_swmr_failure():
+**    Tests that a file is still locked after H5Fstart_swmr_write()
+**    failed, so that another process can't open it.
+**
+*****************************************************************/
+#if !(defined(H5_HAVE_FORK) && defined(H5_HAVE_WAITPID) && defined(H5_HAVE_FLOCK))
+
+static int
+test_file_lock_swmr_failure(hid_t H5_ATTR_UNUSED in_fapl)
+{
+    /* Output message about test being performed */
+    TESTING("File lock after H5Fstart_swmr_write() failed");
+    SKIPPED();
+    puts("    Test skipped due to fork or waitpid not defined.");
+    return 0;
+
+} /* end test_file_lock_swmr_failure() */
+
+#else /* !(defined(H5_HAVE_FORK) && defined(H5_HAVE_WAITPID) && defined(H5_HAVE_FLOCK)) */
+
+static int
+test_file_lock_swmr_failure(hid_t in_fapl)
+{
+    hid_t  fid  = H5I_INVALID_HID;  /* File ID */
+    hid_t  fapl = H5I_INVALID_HID;  /* File access property list */
+    char   filename[NAME_BUF_SIZE]; /* file name */
+    pid_t  childpid = 0;            /* Child process ID */
+    int    child_status;            /* Status passed to waitpid */
+    int    out_pdf[2];
+    int    notify = 0;
+    herr_t ret;
+
+    /* Output message about test being performed */
+    TESTING("File lock after H5Fstart_swmr_write() failed");
+
+    /* Set locking in the fapl */
+    if ((fapl = H5Pcopy(in_fapl)) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pset_file_locking(fapl, true, true) < 0)
+        FAIL_STACK_ERROR;
+
+    /* SWMR access needs a newer superblock version */
+    if (H5Pset_libver_bounds(fapl, H5F_LIBVER_EARLIEST, H5F_LIBVER_LATEST) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Set the filename to use for this test (dependent on fapl) */
+    h5_fixname(FILENAME[1], fapl, filename, sizeof(filename));
+
+    /* Create 1 pipe */
+    if (pipe(out_pdf) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Fork child process */
+    if ((childpid = fork()) < 0)
+        FAIL_STACK_ERROR;
+
+    if (childpid == 0) { /* Child process */
+        hid_t child_fid; /* File ID */
+        int   child_notify = 0;
+
+        /* Close unused write end for out_pdf */
+        if (HDclose(out_pdf[1]) < 0)
+            exit(EXIT_FAILURE);
+
+        /* Wait for notification from parent process */
+        if (HDread(out_pdf[0], &child_notify, sizeof(int)) != sizeof(int))
+            exit(EXIT_FAILURE);
+
+        /* Open the test file */
+        H5E_BEGIN_TRY
+        {
+            child_fid = H5Fopen(filename, H5F_ACC_RDWR, fapl);
+        }
+        H5E_END_TRY
+
+        /* Should fail */
+        exit(child_fid == H5I_INVALID_HID ? EXIT_SUCCESS : EXIT_FAILURE);
+    }
+
+    /* Close unused read end for out_pdf */
+    if (HDclose(out_pdf[0]) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Create the test file */
+    if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Write the superblock, so that the other process recognizes the file */
+    if (H5Fflush(fid, H5F_SCOPE_GLOBAL) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Fail to enable SWMR writing mode */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Fstart_swmr_write(fid);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    /* Notify child process */
+    notify = 1;
+    if (HDwrite(out_pdf[1], &notify, sizeof(int)) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Close the pipe */
+    if (HDclose(out_pdf[1]) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Wait for child process to complete, and check that it couldn't open the file */
+    if (waitpid(childpid, &child_status, 0) < 0)
+        FAIL_STACK_ERROR;
+    if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != EXIT_SUCCESS)
+        TEST_ERROR;
+
+    /* Close the file */
+    if (H5Fclose(fid) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Close the property list */
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl);
+        H5Fclose(fid);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* end test_file_lock_swmr_failure() */
+
+#endif /* !(defined(H5_HAVE_FORK) && defined(H5_HAVE_WAITPID) && defined(H5_HAVE_FLOCK)) */
+
+/****************************************************************
+**
 **  test_file_lock_swmr_concur(): low-level file test routine.
 **    With the implementation of file locking, this test checks file
 **    open with different combinations of flags + SWMR flags.
@@ -7890,6 +8032,7 @@ main(void)
          */
         nerrors += test_file_lock_swmr_same(fapl);
         nerrors += test_file_lock_swmr_concur(fapl);
+        nerrors += test_file_lock_swmr_failure(fapl);
     }
 
     /* Tests SWMR VFD compatibility flag.
