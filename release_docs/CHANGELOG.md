@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed a heap buffer overflow when encoding chunk dimensions of 2^32 or more
+
+   For a dataset creation property list with a chunk dimension of 2^32 or more,
+   `H5Pencode2()` reported a buffer size two bytes smaller than the data it wrote, so
+   encoding into a buffer of that size wrote past its end. The size is now correct.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds
