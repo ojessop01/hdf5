@@ -129,6 +129,11 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed reads of modified data when opening onion revision 0 for writing
+
+   If a file was opened for writing with the onion VFD and revision 0, reads returned the
+   original data and not the data that had been written since the file was opened.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
