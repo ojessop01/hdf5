@@ -149,6 +149,69 @@ error:
 } /* test_logging_api() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_get_log_location
+ *
+ * Purpose:     Tests the buffer handling of H5Pget_mdc_log_options()
+ *
+ * Return:      Success:        0
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_get_log_location(void)
+{
+    hid_t  fapl = H5I_INVALID_HID;
+    char   location[256];
+    size_t size;
+    size_t u;
+    herr_t ret;
+
+    TESTING("getting the metadata cache log location");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_mdc_log_options(fapl, true, LOG_LOCATION, false) < 0)
+        TEST_ERROR;
+
+    /* Use a buffer larger than the location. Bytes after the string must not be touched. */
+    memset(location, 'x', sizeof(location));
+    size = sizeof(location);
+    if (H5Pget_mdc_log_options(fapl, NULL, location, &size, NULL) < 0)
+        TEST_ERROR;
+    if (size != strlen(LOG_LOCATION) + 1)
+        TEST_ERROR;
+    if (strcmp(LOG_LOCATION, location) != 0)
+        TEST_ERROR;
+    for (u = size; u < sizeof(location); u++)
+        if (location[u] != 'x')
+            TEST_ERROR;
+
+    /* A buffer without a size is an error */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pget_mdc_log_options(fapl, NULL, location, NULL, NULL);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+
+    return 1;
+} /* test_get_log_location() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test basic cache logging operations
@@ -169,6 +232,7 @@ main(void)
     printf("Testing basic metadata cache logging functionality.\n");
 
     nerrors += test_logging_api();
+    nerrors += test_get_log_location();
 
     if (nerrors) {
         printf("***** %d Metadata cache logging TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");

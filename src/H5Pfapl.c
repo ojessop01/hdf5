@@ -4679,6 +4679,8 @@ H5Pget_mdc_log_options(hid_t plist_id, bool *is_enabled /*out*/, char *location 
     /* Get the property list structure */
     if (NULL == (plist = H5P_object_verify(plist_id, H5P_FILE_ACCESS, true)))
         HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "plist_id is not a file access property list");
+    if (location && !location_size)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "location_size cannot be NULL if location is not NULL");
 
     /* Get simple values */
     if (is_enabled)
@@ -4695,7 +4697,7 @@ H5Pget_mdc_log_options(hid_t plist_id, bool *is_enabled /*out*/, char *location 
 
     /* Copy log location to output buffer */
     if (location_ptr && location)
-        H5MM_memcpy(location, location_ptr, *location_size);
+        H5MM_memcpy(location, location_ptr, MIN(*location_size, strlen(location_ptr) + 1));
 
     /* Get location size, including terminating NULL */
     if (location_size) {

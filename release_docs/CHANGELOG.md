@@ -142,6 +142,13 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed a buffer over-read in `H5Pget_mdc_log_options()`
+
+   `H5Pget_mdc_log_options()` read past the end of the stored log location when the
+   application passed a buffer larger than the location, and dereferenced a NULL
+   `location_size`. It now copies no more than the location string, and returns an error
+   if `location` is passed without `location_size`.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
