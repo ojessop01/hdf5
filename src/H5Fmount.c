@@ -75,6 +75,34 @@ done:
 } /* end H5F__close_mounts() */
 
 /*-------------------------------------------------------------------------
+ * Function:	H5F__has_mount
+ *
+ * Purpose:	Check if FILE is the same file as ROOT, or is mounted on it or
+ *		on any of the files mounted on it.
+ *
+ * Return:	true/false
+ *
+ *-------------------------------------------------------------------------
+ */
+static bool
+H5F__has_mount(const H5F_shared_t *root, const H5F_shared_t *file)
+{
+    bool ret_value = false; /* Return value */
+
+    FUNC_ENTER_PACKAGE_NOERR
+
+    assert(root);
+    assert(file);
+
+    if (root == file)
+        ret_value = true;
+    for (unsigned u = 0; u < root->mtab.nmounts && !ret_value; u++)
+        ret_value = H5F__has_mount(root->mtab.child[u].file->shared, file);
+
+    FUNC_LEAVE_NOAPI(ret_value)
+} /* end H5F__has_mount() */
+
+/*-------------------------------------------------------------------------
  * Function:	H5F_mount
  *
  * Purpose:	Mount file CHILD onto the group specified by LOC and NAME,
@@ -89,7 +117,6 @@ herr_t
 H5F_mount(const H5G_loc_t *loc, const char *name, H5F_t *child, hid_t H5_ATTR_UNUSED plist_id)
 {
     H5G_t     *mount_point = NULL;  /*mount point group		*/
-    H5F_t     *ancestor    = NULL;  /*ancestor files		*/
     H5F_t     *parent      = NULL;  /*file containing mount point	*/
     unsigned   lt, rt, md;          /*binary search indices		*/
     int        cmp;                 /*binary search comparison value*/
@@ -146,9 +173,8 @@ H5F_mount(const H5G_loc_t *loc, const char *name, H5F_t *child, hid_t H5_ATTR_UN
     assert(mp_loc.oloc);
     mp_loc.path = H5G_nameof(mount_point);
     assert(mp_loc.path);
-    for (ancestor = parent; ancestor; ancestor = ancestor->parent)
-        if (ancestor->shared == child->shared)
-            HGOTO_ERROR(H5E_FILE, H5E_MOUNT, FAIL, "mount would introduce a cycle");
+    if (H5F__has_mount(child->shared, parent->shared))
+        HGOTO_ERROR(H5E_FILE, H5E_MOUNT, FAIL, "mount would introduce a cycle");
 
     /* Make certain that the parent & child files have the same "file close degree" */
     if (parent->shared->fc_degree != child->shared->fc_degree)
