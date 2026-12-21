@@ -16192,6 +16192,58 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_hyper_or_contained(): Test combining regular hyperslabs
+**      when one of them contains the other.
+**
+****************************************************************/
+static void
+test_hyper_or_contained(void)
+{
+    hid_t    sid;                           /* Dataspace ID */
+    hsize_t  dims[1]     = {20};            /* Dataspace dimensions */
+    hsize_t  stride[1]   = {4};             /* Hyperslab stride */
+    hsize_t  block[1]    = {2};             /* Hyperslab block */
+    hsize_t  start[3][1] = {{0}, {4}, {0}}; /* Hyperslab starts */
+    hsize_t  count[3][1] = {{5}, {2}, {1}}; /* Hyperslab counts */
+    hsize_t  low_bounds[1], high_bounds[1]; /* Selection bounds */
+    hssize_t npoints, nblocks;              /* Number of elements and blocks selected */
+    int      i, j;                          /* Hyperslabs to combine */
+    herr_t   ret;                           /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing combining a hyperslab with one that it contains\n"));
+
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    /* The first hyperslab contains the others, so combining it with any of them in
+     * either order should give the first hyperslab */
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 3; j++) {
+            if (i != 0 && j != 0)
+                continue;
+
+            ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start[i], stride, count[i], block);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab");
+            ret = H5Sselect_hyperslab(sid, H5S_SELECT_OR, start[j], stride, count[j], block);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+            npoints = H5Sget_select_npoints(sid);
+            VERIFY(npoints, 10, "H5Sget_select_npoints");
+            nblocks = H5Sget_select_hyper_nblocks(sid);
+            VERIFY(nblocks, 5, "H5Sget_select_hyper_nblocks");
+            ret = H5Sget_select_bounds(sid, low_bounds, high_bounds);
+            CHECK(ret, FAIL, "H5Sget_select_bounds");
+            VERIFY(low_bounds[0], 0, "H5Sget_select_bounds");
+            VERIFY(high_bounds[0], 17, "H5Sget_select_bounds");
+        }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_hyper_or_contained() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16356,6 +16408,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test "update diminfo" routine */
     test_space_update_diminfo();
+
+    /* Test combining a hyperslab with one that it contains */
+    test_hyper_or_contained();
 
     /* Test point selections in chunked datasets */
     test_select_point_chunk();
