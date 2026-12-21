@@ -225,7 +225,7 @@ H5F__accum_read(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t si
 
                     /* Check for read ending within dirty region */
                     if (H5_addr_lt(addr + size, dirty_loc + accum->dirty_len))
-                        overlap_size = (size_t)((addr + size) - buf_off);
+                        overlap_size = (size_t)((addr + size) - dirty_loc);
                     else /* Access covers whole dirty region */
                         overlap_size = accum->dirty_len;
                 }      /* end if */
