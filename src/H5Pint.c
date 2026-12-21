@@ -1192,38 +1192,16 @@ H5P__dup_prop(H5P_genprop_t *oprop, H5P_prop_within_t type)
     /* Copy basic property information */
     H5MM_memcpy(prop, oprop, sizeof(H5P_genprop_t));
 
-    /* Check if we should duplicate the name or share it */
+    /* Properties for a class are only duplicated from another class */
+    assert(type == H5P_PROP_WITHIN_LIST || oprop->type == H5P_PROP_WITHIN_CLASS);
 
-    /* Duplicating property for a class */
-    if (type == H5P_PROP_WITHIN_CLASS) {
-        assert(oprop->type == H5P_PROP_WITHIN_CLASS);
-        assert(oprop->shared_name == false);
+    /* Duplicate name.  It can't be shared with the original property, as H5P__unregister()
+     * can free a class's property while property lists still have a copy of it.
+     */
+    prop->name = H5MM_xstrdup(oprop->name);
 
-        /* Duplicate name */
-        prop->name = H5MM_xstrdup(oprop->name);
-    } /* end if */
-    /* Duplicating property for a list */
-    else {
-        /* Check if we are duplicating a property from a list or a class */
-
-        /* Duplicating a property from a list */
-        if (oprop->type == H5P_PROP_WITHIN_LIST) {
-            /* If the old property's name wasn't shared, we have to copy it here also */
-            if (!oprop->shared_name)
-                prop->name = H5MM_xstrdup(oprop->name);
-        } /* end if */
-        /* Duplicating a property from a class */
-        else {
-            assert(oprop->type == H5P_PROP_WITHIN_CLASS);
-            assert(oprop->shared_name == false);
-
-            /* Share the name */
-            prop->shared_name = true;
-
-            /* Set the type */
-            prop->type = type;
-        } /* end else */
-    }     /* end else */
+    /* Set the type */
+    prop->type = type;
 
     /* Duplicate current value, if it exists */
     if (oprop->value != NULL) {
@@ -1305,10 +1283,9 @@ H5P__create_prop(const char *name, size_t size, H5P_prop_within_t type, const vo
         HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, NULL, "memory allocation failed");
 
     /* Set the property initial values */
-    prop->name        = H5MM_xstrdup(name); /* Duplicate name */
-    prop->shared_name = false;
-    prop->size        = size;
-    prop->type        = type;
+    prop->name = H5MM_xstrdup(name); /* Duplicate name */
+    prop->size = size;
+    prop->type = type;
 
     /* Duplicate value, if it exists */
     if (value != NULL) {
@@ -1513,9 +1490,7 @@ H5P__free_prop(H5P_genprop_t *prop)
     if (prop->value)
         H5MM_xfree(prop->value);
 
-    /* Only free the name if we own it */
-    if (!prop->shared_name)
-        H5MM_xfree(prop->name);
+    H5MM_xfree(prop->name);
 
     prop = H5FL_FREE(H5P_genprop_t, prop);
 
