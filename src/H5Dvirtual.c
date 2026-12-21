@@ -3633,7 +3633,7 @@ H5D__virtual_write_one_src(H5D_dset_io_info_t *dset_info, H5O_storage_virtual_sr
             source_dinfo.mem_space  = source_dset->projected_mem_space;
             source_dinfo.file_space = projected_src_space;
             source_dinfo.buf.cvp    = dset_info->buf.cvp;
-            source_dinfo.mem_type   = dset_info->type_info.dst_type;
+            source_dinfo.mem_type   = dset_info->type_info.src_type;
 
             /* Read in the point (with the custom VL memory allocator) */
             if (H5D__write(1, &source_dinfo) < 0)
