@@ -4101,7 +4101,9 @@ H5D__mappings_to_leaves(H5O_storage_virtual_ent_t *mappings, size_t num_mappings
     for (size_t i = 0; i < num_mappings; i++) {
         curr_mapping = &mappings[i];
 
-        if (!(H5D_RTREE_SHOULD_INSERT(curr_mapping))) {
+        /* Empty selections have no bounds, so they can't be in the tree */
+        if (!(H5D_RTREE_SHOULD_INSERT(curr_mapping)) ||
+            H5S_GET_SELECT_NPOINTS(curr_mapping->source_dset.virtual_select) == 0) {
             /* Add to not_in_tree list, growing if needed */
             if (H5D__virtual_not_in_tree_add(&not_in_tree, &curr_not_tree_count, &not_in_tree_capacity,
                                              curr_mapping) < 0)
