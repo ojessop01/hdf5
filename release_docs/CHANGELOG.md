@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed a double free after a failed call to `H5Pset_data_transform()`
+
+   When `H5Pset_data_transform()` was passed an invalid expression, the previous transform
+   had already been freed but was still referenced by the property list. Using or closing
+   the list then used freed memory. A failed call now leaves the property list unchanged.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds
