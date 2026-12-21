@@ -83,6 +83,11 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed the size of files that end at a stripe boundary with the subfiling driver
+
+   When a file was opened, its size was calculated incorrectly if the last subfile with
+   data ended at a multiple of the stripe size, but was not the last of all subfiles.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened

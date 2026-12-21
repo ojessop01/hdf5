@@ -342,20 +342,21 @@ H5FD__subfiling__get_real_eof(hid_t context_id, int64_t *logical_eof_ptr)
      */
 
     for (int i = 0; i < num_subfiles; i++) {
-        /* Compute number of complete stripes */
-        sf_logical_eof = sf_eofs[i] / sf_context->sf_stripe_size;
+        /* Skip empty subfiles */
+        if (sf_eofs[i] <= 0)
+            continue;
 
-        /* Multiply by stripe size */
+        /* Compute number of complete rows of stripes before the last byte in the subfile */
+        sf_logical_eof = (sf_eofs[i] - 1) / sf_context->sf_stripe_size;
+
+        /* Multiply by the size of a row */
         sf_logical_eof *= sf_context->sf_stripe_size * num_subfiles;
 
-        /* If the subfile doesn't end on a stripe size boundary, must add in a partial stripe */
-        if (sf_eofs[i] % sf_context->sf_stripe_size > 0) {
-            /* Add in the size of the partial stripe up to but not including this subfile */
-            sf_logical_eof += i * sf_context->sf_stripe_size;
+        /* Add in the size of the last row up to but not including this subfile */
+        sf_logical_eof += i * sf_context->sf_stripe_size;
 
-            /* Finally, add in the number of bytes in the last partial stripe depth in the subfile */
-            sf_logical_eof += sf_eofs[i] % sf_context->sf_stripe_size;
-        }
+        /* Finally, add in the number of bytes in the last (partial or complete) stripe in the subfile */
+        sf_logical_eof += (sf_eofs[i] - 1) % sf_context->sf_stripe_size + 1;
 
         if (sf_logical_eof > logical_eof)
             logical_eof = sf_logical_eof;
