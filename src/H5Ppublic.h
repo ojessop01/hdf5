@@ -3894,7 +3894,10 @@ H5_DLL herr_t H5Pget_mdc_image_config(hid_t plist_id, H5AC_cache_image_config_t 
  * \param[out] is_enabled Flag whether logging is enabled
  * \param[out] location Location of log in UTF-8/ASCII (file path/name) (On
  *             Windows, this must be ASCII)
- * \param[out] location_size Size in bytes of the location string
+ * \param[in,out] location_size On input, the size in bytes of the \p location
+ *             buffer. On output, the size in bytes of the location string,
+ *             including the NULL terminator. Can only be NULL if \p location
+ *             is NULL.
  * \param[out] start_on_access Whether the logging begins as soon as the file is
  *             opened or created
  * \return \herr_t
