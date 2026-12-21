@@ -487,9 +487,16 @@ H5T__conv_f_f_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
                         implied = 2;
                 }
             }
-            else if (H5T__bit_get_d(s, (mpos + (size_t)bitno) - 1, (size_t)1) && denormalized)
-                /* For either source or destination, denormalized value doesn't increment carry. */
-                H5T__bit_inc(s, mpos + (size_t)bitno - 1, 1 + msize - (size_t)bitno);
+            else if (H5T__bit_get_d(s, (mpos + (size_t)bitno) - 1, (size_t)1) && denormalized) {
+                carry = H5T__bit_inc(s, mpos + (size_t)bitno - 1, 1 + msize - (size_t)bitno);
+                if (carry) {
+                    implied = 2;
+
+                    /* If the mantissa is shifted by more than one bit, there's still space for the
+                     * carry in it.  Otherwise, the value is now normalized, so increment the exponent. */
+                    carry = (mrsh <= 1);
+                }
+            }
         }
         else
             carry = false;
@@ -511,7 +518,7 @@ H5T__conv_f_f_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
         else {
             if (mrsh > 0) {
                 H5T__bit_set(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, mrsh, false);
-                H5T__bit_set_d(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, (size_t)2,
+                H5T__bit_set_d(d, dst_atomic.u.f.mpos + dst_atomic.u.f.msize - mrsh, MIN(2, mrsh),
                                (hsize_t)implied);
             }
             if (mrsh + msize >= dst_atomic.u.f.msize) {
