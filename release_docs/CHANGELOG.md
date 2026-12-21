@@ -129,6 +129,12 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed `H5Ocopy()` of large datasets of region references
+
+   Copying a contiguous dataset with more than 87381 dataset region references (1 MiB) to
+   another file with the `H5O_COPY_EXPAND_REFERENCE_FLAG` flag failed or gave invalid
+   references, because references were split between the buffers used for copying.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
