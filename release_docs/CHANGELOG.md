@@ -102,6 +102,12 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed memory corruption after failing to write references
+
+   When writing an array of `H5R_ref_t` references failed because one of them could not be
+   converted, the library treated the already converted ones as references in memory and
+   released arbitrary memory and identifiers.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source

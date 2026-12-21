@@ -254,8 +254,8 @@ H5T__conv_ref(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
     } /* end switch */
 
 done:
-    /* Release converted elements on error */
-    if (ret_value < 0 && conversions_made) {
+    /* Release converted elements on error, if they are references in memory */
+    if (ret_value < 0 && conversions_made && dst->shared->u.atomic.u.r.loc == H5T_LOC_MEMORY) {
         H5R_ref_priv_t ref_priv;
         size_t         dest_count;
 
