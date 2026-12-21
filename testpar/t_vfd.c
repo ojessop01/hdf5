@@ -6198,6 +6198,91 @@ test_selection_io(int mpi_rank, int mpi_size)
  *-------------------------------------------------------------------------
  */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_selection_read_eof()
+ *
+ * Purpose:     Test a collective read of a dataset beyond the end of the
+ *              file, with a memory selection that isn't contiguous.
+ *
+ * Return:      void
+ *
+ *-------------------------------------------------------------------------
+ */
+static void
+test_selection_read_eof(int mpi_rank)
+{
+    const char *filename   = "mpio_selection_eof.h5";
+    hsize_t     dims[1]    = {1024};
+    hsize_t     mdims[1]   = {16};
+    hsize_t     start[1]   = {0};
+    hsize_t     mstart[1]  = {1};
+    hsize_t     mstride[1] = {2};
+    hsize_t     count[1]   = {4};
+    int         wbuf[4]    = {1, 2, 3, 4};
+    int         rbuf[16];
+    hid_t       fapl_id, dxpl_id, dcpl_id, fid, sid, msid, did;
+    bool        pass = true;
+
+    /* Only use one process, since not all MPI libraries return the correct number of bytes for
+     * collective reads beyond the end of the file if there are more */
+    if (mpi_rank != 0)
+        return;
+
+    TESTING("collective selection read beyond end of file");
+
+    fapl_id = H5Pcreate(H5P_FILE_ACCESS);
+    VRFY((fapl_id >= 0), "H5Pcreate succeeded");
+    VRFY((H5Pset_fapl_mpio(fapl_id, MPI_COMM_SELF, info) >= 0), "H5Pset_fapl_mpio succeeded");
+    dxpl_id = H5Pcreate(H5P_DATASET_XFER);
+    VRFY((dxpl_id >= 0), "H5Pcreate succeeded");
+    VRFY((H5Pset_dxpl_mpio(dxpl_id, H5FD_MPIO_COLLECTIVE) >= 0), "H5Pset_dxpl_mpio succeeded");
+
+    /* Only write the first 4 elements of the dataset, which is at the end of the file */
+    fid = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id);
+    VRFY((fid >= 0), "H5Fcreate succeeded");
+    dcpl_id = H5Pcreate(H5P_DATASET_CREATE);
+    VRFY((dcpl_id >= 0), "H5Pcreate succeeded");
+    VRFY((H5Pset_fill_time(dcpl_id, H5D_FILL_TIME_NEVER) >= 0), "H5Pset_fill_time succeeded");
+    sid = H5Screate_simple(1, dims, NULL);
+    VRFY((sid >= 0), "H5Screate_simple succeeded");
+    did = H5Dcreate2(fid, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, dcpl_id, H5P_DEFAULT);
+    VRFY((did >= 0), "H5Dcreate2 succeeded");
+    VRFY((H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL) >= 0),
+         "H5Sselect_hyperslab succeeded");
+    VRFY((H5Dwrite(did, H5T_NATIVE_INT, H5S_BLOCK, sid, dxpl_id, wbuf) >= 0), "H5Dwrite succeeded");
+
+    /* Read the first 8 elements to every second element of the buffer */
+    count[0] = 8;
+    VRFY((H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL) >= 0),
+         "H5Sselect_hyperslab succeeded");
+    msid = H5Screate_simple(1, mdims, NULL);
+    VRFY((msid >= 0), "H5Screate_simple succeeded");
+    VRFY((H5Sselect_hyperslab(msid, H5S_SELECT_SET, mstart, mstride, count, NULL) >= 0),
+         "H5Sselect_hyperslab succeeded");
+    for (int i = 0; i < 16; i++)
+        rbuf[i] = -1;
+    VRFY((H5Dread(did, H5T_NATIVE_INT, msid, sid, dxpl_id, rbuf) >= 0), "H5Dread succeeded");
+    for (int i = 0; i < 16; i++)
+        if (rbuf[i] != (i % 2 == 0 ? -1 : (i < 8 ? wbuf[i / 2] : 0)))
+            pass = false;
+
+    VRFY((H5Sclose(msid) >= 0), "H5Sclose succeeded");
+    VRFY((H5Sclose(sid) >= 0), "H5Sclose succeeded");
+    VRFY((H5Dclose(did) >= 0), "H5Dclose succeeded");
+    VRFY((H5Pclose(dcpl_id) >= 0), "H5Pclose succeeded");
+    VRFY((H5Pclose(dxpl_id) >= 0), "H5Pclose succeeded");
+    VRFY((H5Fclose(fid) >= 0), "H5Fclose succeeded");
+    VRFY((H5Pclose(fapl_id) >= 0), "H5Pclose succeeded");
+    HDremove(filename);
+
+    if (pass)
+        PASSED();
+    else {
+        H5_FAILED();
+        nerrors++;
+    }
+} /* test_selection_read_eof() */
+
 int
 main(int argc, char **argv)
 {
@@ -6267,6 +6352,8 @@ main(int argc, char **argv)
     }
 
     test_vector_io(mpi_rank, mpi_size);
+
+    test_selection_read_eof(mpi_rank);
 
 #ifdef H5_HAVE_SUBFILING_VFD
 

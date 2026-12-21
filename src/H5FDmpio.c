@@ -2989,6 +2989,87 @@ done:
 } /* H5FD__selection_build_types() */
 
 /*-------------------------------------------------------------------------
+ * Function:    H5FD__mpio_fill_unread
+ *
+ * Purpose:     Set the elements of the memory selections to zero that were
+ *              not read because they are beyond the end of the file. The
+ *              first BYTES_READ bytes of the selections are not changed.
+ *
+ * Return:      Success:    SUCCEED.
+ *              Failure:    FAIL.
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+H5FD__mpio_fill_unread(size_t count, H5S_t *const mem_spaces[], const size_t element_sizes[],
+                       const H5_flexible_const_ptr_t bufs[], MPI_Count bytes_read)
+{
+    H5S_sel_iter_t *iter         = NULL;  /* Memory selection iterator */
+    bool            iter_init    = false; /* Whether the iterator has been initialized */
+    size_t          element_size = 0;
+    unsigned char  *buf          = NULL;
+    herr_t          ret_value    = SUCCEED;
+
+    FUNC_ENTER_PACKAGE
+
+    if (NULL == (iter = H5MM_malloc(sizeof(H5S_sel_iter_t))))
+        HGOTO_ERROR(H5E_RESOURCE, H5E_CANTALLOC, FAIL, "couldn't allocate memory selection iterator");
+
+    for (size_t i = 0; i < count; i++) {
+        size_t nelmts = (size_t)H5S_GET_SELECT_NPOINTS(mem_spaces[i]);
+
+        /* The previous size and buffer are used if they aren't set */
+        if (element_sizes[i] != 0)
+            element_size = element_sizes[i];
+        if (bufs[i].cvp != NULL) {
+            H5_flexible_const_ptr_t tmp = bufs[i];
+
+            buf = (unsigned char *)tmp.vp;
+        } /* end if */
+
+        /* Skip selections that were read completely */
+        if (bytes_read >= (MPI_Count)(nelmts * element_size)) {
+            bytes_read -= (MPI_Count)(nelmts * element_size);
+            continue;
+        } /* end if */
+
+        if (H5S_select_iter_init(iter, mem_spaces[i], element_size, 0) < 0)
+            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTINIT, FAIL, "can't initialize memory selection iterator");
+        iter_init = true;
+
+        while (nelmts > 0) {
+            hsize_t off;
+            size_t  len;
+            size_t  nseq;
+            size_t  seq_nelmts;
+            size_t  nskip;
+
+            /* Get the next sequence of bytes */
+            if (H5S_SELECT_ITER_GET_SEQ_LIST(iter, (size_t)1, nelmts, &nseq, &seq_nelmts, &off, &len) < 0)
+                HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "sequence length generation failed");
+            assert(nseq == 1);
+
+            nskip = (size_t)MIN(bytes_read, (MPI_Count)len);
+            memset(buf + off + nskip, 0, len - nskip);
+
+            bytes_read -= (MPI_Count)nskip;
+            nelmts -= seq_nelmts;
+        } /* end while */
+
+        if (H5S_SELECT_ITER_RELEASE(iter) < 0)
+            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTFREE, FAIL, "can't release memory selection iterator");
+        iter_init = false;
+    } /* end for */
+
+done:
+    if (iter_init && H5S_SELECT_ITER_RELEASE(iter) < 0)
+        HDONE_ERROR(H5E_DATASPACE, H5E_CANTFREE, FAIL, "can't release memory selection iterator");
+    H5MM_xfree(iter);
+
+    FUNC_LEAVE_NOAPI(ret_value)
+} /* end H5FD__mpio_fill_unread() */
+
+/*-------------------------------------------------------------------------
  * Function:    H5FD__mpio_read_selection
  *
  * Purpose:     The behavior of this function depends on the value of
@@ -3045,10 +3126,9 @@ H5FD__mpio_read_selection(H5FD_t *_file, H5FD_mem_t type, hid_t H5_ATTR_UNUSED d
     void    *mpi_bufs_base = NULL;
     char     unused        = 0; /* Unused, except for non-NULL pointer value */
 
-    MPI_Count bytes_read = 0; /* Number of bytes read in */
-    MPI_Count type_size;      /* MPI datatype used for I/O's size */
-    MPI_Count io_size;        /* Actual number of bytes requested */
-    MPI_Count n;
+    MPI_Count bytes_read = 0;      /* Number of bytes read in */
+    MPI_Count type_size;           /* MPI datatype used for I/O's size */
+    MPI_Count io_size;             /* Actual number of bytes requested */
     bool      rank0_bcast = false; /* If read-with-rank0-and-bcast flag was used */
 #ifdef H5FDmpio_DEBUG
     bool H5FD_mpio_debug_t_flag = (H5FD_mpio_debug_flags_s[(int)'t'] && H5FD_MPIO_TRACE_THIS_RANK(file));
@@ -3288,8 +3368,9 @@ H5FD__mpio_read_selection(H5FD_t *_file, H5FD_mem_t type, hid_t H5_ATTR_UNUSED d
         /*
          * This gives us zeroes beyond end of physical MPI file.
          */
-        if ((n = (io_size - bytes_read)) > 0)
-            memset((char *)bufs[0] + bytes_read, 0, (size_t)n);
+        if (bytes_read < io_size)
+            if (H5FD__mpio_fill_unread(count, s_mem_spaces, s_element_sizes, s_bufs, bytes_read) < 0)
+                HGOTO_ERROR(H5E_VFL, H5E_READERROR, FAIL, "can't fill elements beyond the end of the file");
 
     } /* end if */
     else {
