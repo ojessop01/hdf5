@@ -16192,6 +16192,54 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_hyper_adjust(): Test the parameters of a regular hyperslab
+**      after adjusting the selection.
+**
+****************************************************************/
+static void
+test_hyper_adjust(void)
+{
+    hid_t    sid;                                   /* Dataspace ID */
+    hsize_t  dims[2]  = {20, 20};                   /* Dataspace dimensions */
+    hsize_t  start[2] = {5, 6}, stride[2] = {4, 3}; /* Hyperslab start and stride */
+    hsize_t  count[2] = {3, 1}, block[2] = {2, 2};  /* Hyperslab count and block */
+    hsize_t  out_start[2], out_stride[2];           /* Start and stride retrieved */
+    hsize_t  out_count[2], out_block[2];            /* Count and block retrieved */
+    hsize_t  blocks[4];                             /* First block retrieved */
+    hssize_t offset[2] = {2, -3};                   /* Offset to subtract */
+    herr_t   ret;                                   /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing regular hyperslabs after adjusting them\n"));
+
+    sid = H5Screate_simple(2, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, stride, count, block);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    ret = H5Sselect_adjust(sid, offset);
+    CHECK(ret, FAIL, "H5Sselect_adjust");
+
+    ret = H5Sget_regular_hyperslab(sid, out_start, out_stride, out_count, out_block);
+    CHECK(ret, FAIL, "H5Sget_regular_hyperslab");
+    VERIFY(out_start[0], 3, "H5Sget_regular_hyperslab");
+    VERIFY(out_start[1], 9, "H5Sget_regular_hyperslab");
+    VERIFY(memcmp(stride, out_stride, sizeof(stride)), 0, "H5Sget_regular_hyperslab");
+    VERIFY(memcmp(count, out_count, sizeof(count)), 0, "H5Sget_regular_hyperslab");
+    VERIFY(memcmp(block, out_block, sizeof(block)), 0, "H5Sget_regular_hyperslab");
+
+    ret = H5Sget_select_hyper_blocklist(sid, (hsize_t)0, (hsize_t)1, blocks);
+    CHECK(ret, FAIL, "H5Sget_select_hyper_blocklist");
+    VERIFY(blocks[0], 3, "H5Sget_select_hyper_blocklist");
+    VERIFY(blocks[1], 9, "H5Sget_select_hyper_blocklist");
+    VERIFY(blocks[2], 4, "H5Sget_select_hyper_blocklist");
+    VERIFY(blocks[3], 10, "H5Sget_select_hyper_blocklist");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_hyper_adjust() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16372,6 +16420,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test 'regular' hyperslab query routines */
     test_hyper_regular();
+
+    /* Test regular hyperslabs after adjusting the selection */
+    test_hyper_adjust();
 
     /* Test unlimited hyperslab selections */
     test_hyper_unlim();

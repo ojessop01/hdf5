@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed the hyperslab parameters returned after `H5Sselect_adjust()`
+
+   After moving a regular hyperslab selection with `H5Sselect_adjust()`,
+   `H5Sget_regular_hyperslab()` and `H5Sget_select_hyper_blocklist()` still returned its
+   position from before the adjustment. They now return the new position.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds
