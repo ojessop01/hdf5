@@ -349,6 +349,60 @@ error:
     return (-1);
 } /* end test_encode_decode_page_buf_size() */
 
+/* Test that all 64 bits of a uint64_t property survive an encode/decode cycle */
+static int
+test_encode_decode_uint64(void)
+{
+    hid_t    fapl      = H5I_INVALID_HID;       /* Original property list */
+    hid_t    dec_fapl  = H5I_INVALID_HID;       /* Decoded property list */
+    uint64_t flags     = 0x0123456789abcdefULL; /* Value using both 32-bit halves */
+    uint64_t dec_flags = 0;                     /* Value after decoding */
+    void    *buf       = NULL;                  /* Encoding buffer */
+    size_t   buf_size  = 0;                     /* Size of encoding buffer */
+
+    TESTING("encoding/decoding of a 64-bit integer property");
+
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+
+    /* Set the property directly, as H5Pset_relax_file_integrity_checks() rejects undefined flags */
+    if (H5Pset(fapl, H5F_ACS_RFIC_FLAGS_NAME, &flags) < 0)
+        TEST_ERROR;
+
+    if (H5Pencode2(fapl, NULL, &buf_size, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = malloc(buf_size)))
+        TEST_ERROR;
+    if (H5Pencode2(fapl, buf, &buf_size, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if ((dec_fapl = H5Pdecode(buf)) < 0)
+        TEST_ERROR;
+
+    if (H5Pget(dec_fapl, H5F_ACS_RFIC_FLAGS_NAME, &dec_flags) < 0)
+        TEST_ERROR;
+    if (dec_flags != flags)
+        FAIL_PUTS_ERROR("decoded value differs from the original\n");
+
+    if (H5Pclose(dec_fapl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    free(buf);
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dec_fapl);
+        H5Pclose(fapl);
+    }
+    H5E_END_TRY
+    return -1;
+} /* end test_encode_decode_uint64() */
+
 int
 main(void)
 {
@@ -411,6 +465,9 @@ main(void)
 
     H5AC_cache_image_config_t my_cache_image_config = {H5AC__CURR_CACHE_IMAGE_CONFIG_VERSION, true, false,
                                                        -1};
+
+    if (test_encode_decode_uint64() < 0)
+        goto error;
 
     /* Loop through all the combinations of low/high version bounds */
     for (low = H5F_LIBVER_EARLIEST; low < H5F_LIBVER_NBOUNDS; low++) {
