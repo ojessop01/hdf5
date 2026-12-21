@@ -158,6 +158,7 @@ main(int argc, char *argv[])
 
     /* Error stack test must be done after thread_id test to not mess up expected IDs */
     AddTest("error_stacks", tts_error_stacks, NULL, NULL, NULL, 0, "error stack tests");
+    AddTest("error_exit", tts_error_stack_exit, NULL, NULL, NULL, 0, "error stack of thread after H5close");
 
     /* Developer API routine tests */
     AddTest("developer", tts_develop_api, NULL, NULL, NULL, 0, "developer API routines");

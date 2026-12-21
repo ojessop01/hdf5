@@ -1800,15 +1800,20 @@ H5E__clear_entries(H5E_stack_t *estack, size_t nentries)
         /* Decrement the IDs to indicate that they are no longer used by this stack */
         /* (In reverse order that they were incremented, so that reference counts work well) */
         /* Note: don't decrement library internal error IDs, since they weren't incremented */
-        if (error->err.min_num < H5E_first_min_id_g || error->err.min_num > H5E_last_min_id_g)
-            if (H5I_dec_ref(error->err.min_num) < 0)
-                HGOTO_ERROR(H5E_ERROR, H5E_CANTDEC, FAIL, "unable to decrement ref count on error message");
-        if (error->err.maj_num < H5E_first_maj_id_g || error->err.maj_num > H5E_last_maj_id_g)
-            if (H5I_dec_ref(error->err.maj_num) < 0)
-                HGOTO_ERROR(H5E_ERROR, H5E_CANTDEC, FAIL, "unable to decrement ref count on error message");
-        if (error->err.cls_id != H5E_ERR_CLS_g)
-            if (H5I_dec_ref(error->err.cls_id) < 0)
-                HGOTO_ERROR(H5E_ERROR, H5E_CANTDEC, FAIL, "unable to decrement ref count on error class");
+        /* Note: all IDs are already gone if a thread exits after the library was closed */
+        if (H5_INIT_GLOBAL) {
+            if (error->err.min_num < H5E_first_min_id_g || error->err.min_num > H5E_last_min_id_g)
+                if (H5I_dec_ref(error->err.min_num) < 0)
+                    HGOTO_ERROR(H5E_ERROR, H5E_CANTDEC, FAIL,
+                                "unable to decrement ref count on error message");
+            if (error->err.maj_num < H5E_first_maj_id_g || error->err.maj_num > H5E_last_maj_id_g)
+                if (H5I_dec_ref(error->err.maj_num) < 0)
+                    HGOTO_ERROR(H5E_ERROR, H5E_CANTDEC, FAIL,
+                                "unable to decrement ref count on error message");
+            if (error->err.cls_id != H5E_ERR_CLS_g)
+                if (H5I_dec_ref(error->err.cls_id) < 0)
+                    HGOTO_ERROR(H5E_ERROR, H5E_CANTDEC, FAIL, "unable to decrement ref count on error class");
+        } /* end if */
 
         /* Release strings */
         /* The library's 'func' & 'file' strings are statically allocated (by the
