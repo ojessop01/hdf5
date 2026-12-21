@@ -653,6 +653,19 @@ test_append(void)
     if (err_num != 1)
         TEST_ERROR;
 
+    /* Append error stack #2 until error stack #1 is full, and then once more */
+    for (int i = 0; i < 40; i++)
+        if (H5Eappend_stack(estack_id1, estack_id2, false) < 0)
+            TEST_ERROR;
+    if ((err_num = H5Eget_num(estack_id1)) < 0)
+        TEST_ERROR;
+    if (err_num >= 40)
+        TEST_ERROR;
+
+    /* Remove the errors that were added */
+    if (H5Epop(estack_id1, (size_t)(err_num - 2)) < 0)
+        TEST_ERROR;
+
     /* Append error stack #2 to error stack #1, and close stack #2 */
     if (H5Eappend_stack(estack_id1, estack_id2, true) < 0)
         TEST_ERROR;
