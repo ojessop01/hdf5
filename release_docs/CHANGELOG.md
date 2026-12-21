@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed decoding of large offsets in the onion VFD header
+
+   The original size of the file and the location of the history were truncated to 32 bits
+   when an onion file was opened. For files larger than 4 GiB, data was read as zeros or
+   the file could not be opened.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened

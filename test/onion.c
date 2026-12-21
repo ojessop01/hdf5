@@ -893,8 +893,8 @@ test_header_encode_decode(void)
         'O',  'H',  'D',  'H', /* NOTE: match signature define in onion_priv.h */
         1,    12,   0,    0,   /* NOTE: update version w/ "current" as needed */
         0,    16,   0,    0,   0x11, 0x00, 0, 0, 0x02, 0, 0, 0, /* origin_eof         */
-        0x40, 0xe2, 0x01, 0,   0,    0,    0, 0,                /* history_addr */
-        88,   0,    0,    0,   0,    0,    0, 0,                /* history_size */
+        0x40, 0xe2, 0x01, 0,   0x01, 0,    0, 0,                /* history_addr */
+        88,   0,    0,    0,   0x01, 0,    0, 0,                /* history_size */
         0,    0,    0,    0                                     /* sum populated below */
     };
     unsigned char      *ptr          = NULL;
@@ -915,8 +915,8 @@ test_header_encode_decode(void)
     hdr.flags        = 12;
     hdr.origin_eof   = 8589934609ull;
     hdr.page_size    = 4096;
-    hdr.history_addr = 123456;
-    hdr.history_size = 88;
+    hdr.history_addr = 4295090752ull;
+    hdr.history_size = 4294967384ull;
 
     if (H5FD__onion_header_encode(&hdr, buf, &checksum_out) != H5FD_ONION_ENCODED_SIZE_HEADER)
         TEST_ERROR;
@@ -984,6 +984,8 @@ test_header_encode_decode(void)
     if (hdr.flags != hdr_out.flags)
         TEST_ERROR;
     if (hdr.page_size != hdr_out.page_size)
+        TEST_ERROR;
+    if (hdr.origin_eof != hdr_out.origin_eof)
         TEST_ERROR;
     if (hdr.history_addr != hdr_out.history_addr)
         TEST_ERROR;

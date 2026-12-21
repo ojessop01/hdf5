@@ -152,17 +152,17 @@ H5FD__onion_header_decode(unsigned char *buf, H5FD_onion_header_t *header)
 
     H5MM_memcpy(&ui64, ptr, 8);
     ui8p = (uint8_t *)&ui64;
-    UINT32DECODE(ui8p, header->origin_eof);
+    UINT64DECODE(ui8p, header->origin_eof);
     ptr += 8;
 
     H5MM_memcpy(&ui64, ptr, 8);
     ui8p = (uint8_t *)&ui64;
-    UINT32DECODE(ui8p, header->history_addr);
+    UINT64DECODE(ui8p, header->history_addr);
     ptr += 8;
 
     H5MM_memcpy(&ui64, ptr, 8);
     ui8p = (uint8_t *)&ui64;
-    UINT32DECODE(ui8p, header->history_size);
+    UINT64DECODE(ui8p, header->history_size);
     ptr += 8;
 
     sum = H5_checksum_fletcher32(buf, (size_t)(ptr - buf));
