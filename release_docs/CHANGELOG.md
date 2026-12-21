@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed `H5Ocopy()` with an absolute destination path and a group as location
+
+   To check if the destination exists, `H5Ocopy()` treated an absolute path as relative to
+   the destination location. Copying failed if the location was a group that has a link
+   with the same name.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

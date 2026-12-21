@@ -1741,18 +1741,18 @@ H5L_exists_tolerant(const H5G_loc_t *loc, const char *name, bool *exists)
     assert(name);
     assert(exists);
 
-    /* Copy the name and skip leading '/'s */
+    /* Copy the name and skip leading '/'s, except for one if the path is absolute */
     name_trav = name_copy = H5MM_strdup(name);
-    while ('/' == *name_trav)
+    while ('/' == name_trav[0] && '/' == name_trav[1])
         name_trav++;
 
     /* A path of "/" will always exist in a file */
-    if ('\0' == *name_trav)
+    if (0 == strcmp(name_trav, "/"))
         *exists = true;
     else {
         /* Set up user data & correct callback */
         udata.exists = exists;
-        if (NULL == (udata.sep = strchr(name_trav, '/')))
+        if (NULL == (udata.sep = strchr('/' == *name_trav ? name_trav + 1 : name_trav, '/')))
             cb_func = H5L__exists_final_cb;
         else {
             /* Chew through adjacent separators, if present */
