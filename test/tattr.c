@@ -11962,6 +11962,73 @@ test_attr_delete_last_dense(hid_t fcpl, hid_t fapl)
 
 /****************************************************************
 **
+**  test_attr_dense_rename_exists(): Test renaming an attribute in
+**      dense storage to the name of another one.
+**
+****************************************************************/
+static void
+test_attr_dense_rename_exists(void)
+{
+    hid_t   fid, gid, gcpl, sid, aid; /* IDs */
+    hsize_t n;                        /* Position of attribute */
+    char    name[8];                  /* Attribute name */
+    ssize_t len;                      /* Length of attribute name */
+    herr_t  ret;                      /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing renaming dense attributes to an existing name\n"));
+
+    /* Create a group with two attributes in dense storage, with a creation order index */
+    fid = H5Fcreate(FILENAME, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+    gcpl = H5Pcreate(H5P_GROUP_CREATE);
+    CHECK(gcpl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_attr_phase_change(gcpl, 0, 0);
+    CHECK(ret, FAIL, "H5Pset_attr_phase_change");
+    ret = H5Pset_attr_creation_order(gcpl, H5P_CRT_ORDER_TRACKED | H5P_CRT_ORDER_INDEXED);
+    CHECK(ret, FAIL, "H5Pset_attr_creation_order");
+    gid = H5Gcreate2(fid, "group", H5P_DEFAULT, gcpl, H5P_DEFAULT);
+    CHECK(gid, H5I_INVALID_HID, "H5Gcreate2");
+    sid = H5Screate(H5S_SCALAR);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate");
+    for (int i = 0; i < 2; i++) {
+        aid = H5Acreate2(gid, i ? "attr2" : "attr1", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(aid, H5I_INVALID_HID, "H5Acreate2");
+        ret = H5Aclose(aid);
+        CHECK(ret, FAIL, "H5Aclose");
+    }
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Arename(gid, "attr1", "attr2");
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Arename");
+
+    /* Both attributes should still be there */
+    for (n = 0; n < 2; n++) {
+        len =
+            H5Aget_name_by_idx(gid, ".", H5_INDEX_CRT_ORDER, H5_ITER_INC, n, name, sizeof(name), H5P_DEFAULT);
+        VERIFY(len, 5, "H5Aget_name_by_idx");
+        VERIFY_STR(name, n ? "attr2" : "attr1", "H5Aget_name_by_idx");
+    }
+    ret = H5Adelete(gid, "attr1");
+    CHECK(ret, FAIL, "H5Adelete");
+    ret = H5Adelete(gid, "attr2");
+    CHECK(ret, FAIL, "H5Adelete");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Gclose(gid);
+    CHECK(ret, FAIL, "H5Gclose");
+    ret = H5Pclose(gcpl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+} /* test_attr_dense_rename_exists() */
+
+/****************************************************************
+**
 **  test_attr(): Main H5A (attribute) testing routine.
 **
 ****************************************************************/
@@ -11979,6 +12046,9 @@ test_attr(void H5_ATTR_UNUSED *params)
     herr_t   ret;              /* Generic return value */
 
     MESSAGE(5, ("Testing Attributes\n"));
+
+    /* Test renaming dense attributes to an existing name */
+    test_attr_dense_rename_exists();
 
     fapl = H5Pcreate(H5P_FILE_ACCESS);
     CHECK(fapl, FAIL, "H5Pcreate");

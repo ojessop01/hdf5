@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed the creation order index after renaming an attribute to an existing name
+
+   If `H5Arename()` failed because an attribute with the new name already existed, and the
+   attributes were in dense storage, the attribute was missing from the creation order
+   index and could not be deleted.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
