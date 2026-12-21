@@ -16190,6 +16190,56 @@ test_select_hyper_serialize_scalar(void)
     PASSED();
 } /* test_select_hyper_serialize_scalar() */
 
+/* Callback for test_select_iterate_max_rank(), checks the coordinates of the only element */
+static herr_t
+test_select_iterate_max_rank_cb(void *elem, hid_t H5_ATTR_UNUSED type_id, unsigned ndim, const hsize_t *point,
+                                void *op_data)
+{
+    unsigned u;
+
+    if (*(int *)elem != 42 || ndim != H5S_MAX_RANK)
+        return FAIL;
+    for (u = 0; u < ndim; u++)
+        if (point[u] != 0)
+            return FAIL;
+
+    (*(int *)op_data)++;
+
+    return SUCCEED;
+}
+
+/****************************************************************
+**
+**  test_select_iterate_max_rank(): Test H5Diterate with a
+**      dataspace of the maximum rank.
+**
+****************************************************************/
+static void
+test_select_iterate_max_rank(void)
+{
+    hid_t    sid;                /* Dataspace ID */
+    hsize_t  dims[H5S_MAX_RANK]; /* Dataspace dimensions */
+    int      buf    = 42;        /* Element to iterate over */
+    int      ncalls = 0;         /* Number of callbacks made */
+    unsigned u;                  /* Local index variable */
+    herr_t   ret;                /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing iteration over a dataspace of the maximum rank\n"));
+
+    for (u = 0; u < H5S_MAX_RANK; u++)
+        dims[u] = 1;
+    sid = H5Screate_simple(H5S_MAX_RANK, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    ret = H5Diterate(&buf, H5T_NATIVE_INT, sid, test_select_iterate_max_rank_cb, &ncalls);
+    CHECK(ret, FAIL, "H5Diterate");
+    VERIFY(ncalls, 1, "H5Diterate");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_iterate_max_rank() */
+
 /****************************************************************
 **
 **  test_select(): Main H5S selection testing routine.
@@ -16390,6 +16440,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test reading of 1-d disjoint file space to 1-d single block memory space */
     test_hyper_io_1d();
+
+    /* Test H5Diterate with the maximum rank */
+    test_select_iterate_max_rank();
 
     /* Test H5Sset_extent_none() functionality after we updated it to set
      * the class to H5S_NULL instead of H5S_NO_CLASS.
