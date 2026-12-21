@@ -102,6 +102,11 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed opening onion files for writing with a default backing FAPL
+
+   `H5Fopen()` with the onion VFD and write access failed if `H5P_DEFAULT` was used as the
+   backing file access property list.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source

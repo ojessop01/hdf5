@@ -4897,6 +4897,122 @@ error:
     return -1;
 } /* end test_integration_create_simple() */
 
+/*-------------------------------------------------------------------------
+ * Function:    test_default_backing_fapl()
+ *
+ * Purpose:     Ensure that a file can be opened for writing with
+ *              H5P_DEFAULT as the backing FAPL
+ *
+ * Return:      PASSED : 0
+ *              FAILED : -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_default_backing_fapl(void)
+{
+    const char             *basename   = "test_default_backing_fapl.h5";
+    hid_t                   file       = H5I_INVALID_HID;
+    hid_t                   space      = H5I_INVALID_HID;
+    hid_t                   dset       = H5I_INVALID_HID;
+    hid_t                   fapl_id    = H5I_INVALID_HID;
+    hsize_t                 dims[1]    = {4};
+    int                     wdata[4]   = {1, 2, 3, 4};
+    int                     rdata[4]   = {0, 0, 0, 0};
+    struct onion_filepaths *paths      = NULL;
+    H5FD_onion_fapl_info_t  onion_info = {
+        H5FD_ONION_FAPL_INFO_VERSION_CURR,
+        H5P_DEFAULT,                   /* backing_fapl_id  */
+        ONION_TEST_PAGE_SIZE_5,        /* page_size        */
+        H5FD_ONION_STORE_TARGET_ONION, /* store_target     */
+        H5FD_ONION_FAPL_INFO_REVISION_ID_LATEST,
+        0,               /* force_write_open */
+        0,               /* creation flags   */
+        "first revision" /* comment          */
+    };
+
+    TESTING("onion file with default backing FAPL");
+
+    /* Set up */
+    if ((fapl_id = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_fapl_onion(fapl_id, &onion_info) < 0)
+        TEST_ERROR;
+
+    if (NULL == (paths = onion_filepaths_init(basename)))
+        TEST_ERROR;
+
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+
+    /* Create a file without the onion VFD */
+    if ((file = H5Fcreate(paths->canon, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((space = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dcreate2(file, "DS1", H5T_NATIVE_INT, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file) < 0)
+        TEST_ERROR;
+
+    /* Open it with the onion VFD, and write and read data */
+    if ((file = H5Fopen(paths->canon, H5F_ACC_RDWR, fapl_id)) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dopen2(file, "DS1", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wdata) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if ((dset = H5Dopen2(file, "DS1", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dread(dset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rdata) < 0)
+        TEST_ERROR;
+    if (memcmp(wdata, rdata, sizeof(wdata)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(dset) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fapl_id) < 0)
+        TEST_ERROR;
+
+    HDremove(paths->canon);
+    HDremove(paths->onion);
+    HDremove(paths->recovery);
+    onion_filepaths_destroy(paths);
+
+    PASSED();
+    return 0;
+
+error:
+    if (paths != NULL) {
+        HDremove(paths->canon);
+        HDremove(paths->onion);
+        HDremove(paths->recovery);
+        onion_filepaths_destroy(paths);
+    }
+
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(dset);
+        H5Sclose(space);
+        H5Fclose(file);
+        H5Pclose(fapl_id);
+    }
+    H5E_END_TRY
+
+    return -1;
+} /* end test_default_backing_fapl() */
+
 /*-----------------------------------------------------------------------------
  *
  * Function:     main()
@@ -4952,6 +5068,7 @@ main(void)
     nerrors -= test_integration_ctl();
     nerrors -= test_integration_reference();
     nerrors -= test_integration_create_by_name();
+    nerrors -= test_default_backing_fapl();
 
     if (nerrors > 0) {
         printf("***** %d Onion TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
