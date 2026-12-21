@@ -2674,6 +2674,62 @@ error:
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_set_error
+ *
+ * Purpose:     Tests that a failed call to H5Pset_fill_value() doesn't
+ *              change the property list.
+ *
+ * Return:      Success:    0
+ *              Failure:    1
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_set_error(void)
+{
+    hid_t  dcpl     = H5I_INVALID_HID;
+    int    fill     = 42;
+    int    fill_out = 0;
+    herr_t ret;
+
+    TESTING("property lists after an invalid H5Pset_fill_value()");
+
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_fill_value(dcpl, H5T_NATIVE_INT, &fill) < 0)
+        TEST_ERROR;
+
+    /* Pass an ID that isn't a datatype */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pset_fill_value(dcpl, dcpl, &fill);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    /* The previous fill value should still be set */
+    if (H5Pget_fill_value(dcpl, H5T_NATIVE_INT, &fill_out) < 0)
+        TEST_ERROR;
+    if (fill_out != fill)
+        TEST_ERROR;
+
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dcpl);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:    Tests fill values
@@ -2717,6 +2773,7 @@ main(int argc, char *argv[])
     /* Property list tests */
     nerrors += test_getset();
     nerrors += test_getset_vl(fapl);
+    nerrors += test_set_error();
 
     /* Copy the file access property list */
     if ((fapl2 = H5Pcopy(fapl)) < 0)
