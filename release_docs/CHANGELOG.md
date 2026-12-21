@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed a crash in `H5Iiterate()` with future IDs
+
+   `H5Iiterate()` crashed for library types, such as `H5I_DATATYPE`, if there was an ID
+   from `H5Iregister_future()` that had not been used yet.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

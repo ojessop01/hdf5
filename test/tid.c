@@ -1713,6 +1713,52 @@ test_appropriate_ids(void)
     return 0;
 }
 
+/* Callbacks for a future datatype ID */
+static herr_t
+realize_datatype_cb(void H5_ATTR_UNUSED *future_object, hid_t *actual_object_id)
+{
+    *actual_object_id = H5Tcopy(H5T_NATIVE_INT);
+
+    return *actual_object_id < 0 ? FAIL : SUCCEED;
+}
+
+static herr_t
+discard_datatype_cb(void H5_ATTR_UNUSED *future_object)
+{
+    return SUCCEED;
+}
+
+/* Callback that stops at the ID that is passed to it */
+static herr_t
+find_id_cb(hid_t id, void *udata)
+{
+    return id == *(hid_t *)udata ? H5_ITER_STOP : H5_ITER_CONT;
+}
+
+/* Test iterating over a library type with an ID that isn't realized */
+static int
+test_iterate_future(void)
+{
+    int         future_obj = 0; /* Data for the future object */
+    hid_t       id;             /* Future ID */
+    H5T_class_t type_class;     /* Class of the datatype */
+    herr_t      ret;
+
+    id = H5Iregister_future(H5I_DATATYPE, &future_obj, realize_datatype_cb, discard_datatype_cb);
+    CHECK(id, H5I_INVALID_HID, "H5Iregister_future");
+
+    ret = H5Iiterate(H5I_DATATYPE, find_id_cb, &id);
+    CHECK(ret, FAIL, "H5Iiterate");
+
+    /* The ID can still be used */
+    type_class = H5Tget_class(id);
+    VERIFY(type_class, H5T_INTEGER, "H5Tget_class");
+    ret = H5Tclose(id);
+    CHECK(ret, FAIL, "H5Tclose");
+
+    return 0;
+}
+
 void
 test_ids(void H5_ATTR_UNUSED *params)
 {
@@ -1739,4 +1785,6 @@ test_ids(void H5_ATTR_UNUSED *params)
         TestErrPrintf("Future ID test failed\n");
     if (test_appropriate_ids() < 0)
         TestErrPrintf("Detection of inappropriate ID test failed\n");
+    if (test_iterate_future() < 0)
+        TestErrPrintf("H5Iiterate with a future ID test failed\n");
 }
