@@ -159,6 +159,11 @@ documented.
 
 Fixes GitHub issue #6757.
 
+### Fixed lost values when converting complex numbers with infinity or NaN
+
+   When one part of a complex number was infinity or NaN, converting it in software to
+   another complex number type set the other part to zero. Both parts are now converted.
+
 ### Fixed a heap buffer overflow when reading a corrupted version 2 B-tree node
 
    The record count for a version 2 B-tree node is read from the file and was not checked against the node's capacity. A corrupted file could declare more records than a node can hold, causing reads past the end of the node image. The library now rejects such a node when it is loaded.
