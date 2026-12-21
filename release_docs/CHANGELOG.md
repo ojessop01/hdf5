@@ -129,6 +129,12 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed `H5ESget_err_info()` for requests from `H5ESinsert_request()`
+
+   `H5ESget_err_info()` failed for operations that were added to the event set with
+   `H5ESinsert_request()`, because no information about the function call is available for
+   them.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
