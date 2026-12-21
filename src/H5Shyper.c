@@ -632,7 +632,7 @@ H5S__hyper_iter_init(H5S_t *space, H5S_sel_iter_t *iter)
             for (i = (int)rank - 1, acc = 1; i >= 0; i--) {
                 if (tdiminfo[i].block == mem_size[i] && i > 0) {
                     /* "Flatten" this dimension */
-                    assert(tdiminfo[i].start == 0);
+                    assert((hssize_t)tdiminfo[i].start + iter->sel_off[i] == 0);
                     acc *= mem_size[i];
 
                     /* Indicate that the dimension was flattened */
