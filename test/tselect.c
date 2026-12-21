@@ -16192,6 +16192,61 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_project_intersection_points(): Test projecting an
+**      intersection with points that aren't sorted.
+**
+****************************************************************/
+static void
+test_project_intersection_points(void)
+{
+    hid_t    src_sid, int_sid, proj_sid;                             /* Dataspace IDs */
+    hsize_t  dims[2]  = {4, 6};                                      /* Dataspace dimensions */
+    hsize_t  start[2] = {0, 0}, count[2] = {3, 4};                   /* Source & destination hyperslab */
+    hsize_t  coord[5][2] = {{2, 1}, {0, 3}, {2, 1}, {0, 5}, {1, 0}}; /* Points to intersect with */
+    hsize_t  point[2];                                               /* Point to check */
+    hsize_t  row, col;                                               /* Local index variables */
+    hssize_t npoints;                                                /* Number of elements selected */
+    htri_t   selected;                                               /* Whether point is selected */
+    bool     expected;                                               /* Whether point should be selected */
+    herr_t   ret;                                                    /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing projecting an intersection with unordered points\n"));
+
+    src_sid = H5Screate_simple(2, dims, NULL);
+    CHECK(src_sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(src_sid, H5S_SELECT_SET, start, NULL, count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    int_sid = H5Screate_simple(2, dims, NULL);
+    CHECK(int_sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_elements(int_sid, H5S_SELECT_SET, (size_t)5, (const hsize_t *)coord);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+
+    /* The source and destination are the same, so the projection is the intersection.  Point (0, 5)
+     * isn't in the source, and (2, 1) should only be selected once. */
+    proj_sid = H5Sselect_project_intersection(src_sid, src_sid, int_sid);
+    CHECK(proj_sid, H5I_INVALID_HID, "H5Sselect_project_intersection");
+    npoints = H5Sget_select_npoints(proj_sid);
+    VERIFY(npoints, 3, "H5Sget_select_npoints");
+    for (row = 0; row < dims[0]; row++)
+        for (col = 0; col < dims[1]; col++) {
+            point[0] = row;
+            point[1] = col;
+            expected = (row == 2 && col == 1) || (row == 0 && col == 3) || (row == 1 && col == 0);
+            selected = H5Sselect_intersect_block(proj_sid, point, point);
+            VERIFY(selected, expected, "H5Sselect_intersect_block");
+        }
+
+    ret = H5Sclose(proj_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(int_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(src_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_project_intersection_points() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16390,6 +16445,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test reading of 1-d disjoint file space to 1-d single block memory space */
     test_hyper_io_1d();
+
+    /* Test projecting an intersection with unordered points */
+    test_project_intersection_points();
 
     /* Test H5Sset_extent_none() functionality after we updated it to set
      * the class to H5S_NULL instead of H5S_NO_CLASS.
