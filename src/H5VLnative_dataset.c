@@ -92,6 +92,13 @@ H5VL__native_dataset_io_setup(size_t count, void *obj[], hid_t mem_type_id[], hi
     /* Sanity checks */
     assert(dinfo);
 
+    /* Reset all dataspace pointers, since they are used by H5VL__native_dataset_io_cleanup
+     * even if there's an error below */
+    for (i = 0; i < count; i++) {
+        dinfo[i].file_space = NULL;
+        dinfo[i].mem_space  = NULL;
+    } /* end for */
+
     /* Get shared file */
     f_sh = H5F_SHARED(((H5D_t *)obj[0])->oloc.file);
 
