@@ -1828,10 +1828,22 @@ H5D__contig_copy(H5F_t *f_src, const H5O_storage_contig_t *storage_src, H5F_t *f
 
             H5MM_memcpy(buf, base_sieve_buf, src_nbytes);
         }
-        else
+        else {
             /* Read raw data from source file */
             if (H5F_block_read(f_src, H5FD_MEM_DRAW, addr_src, src_nbytes, buf) < 0)
                 HGOTO_ERROR(H5E_DATASET, H5E_READERROR, FAIL, "unable to read raw data");
+
+            /* Part of the data may not have been written from the sieve buffer to the file yet */
+            if (try_sieve && shared_fo->cache.sieve.sieve_dirty) {
+                haddr_t copy_start = MAX(addr_src, sieve_start);
+                haddr_t copy_end   = MIN(addr_src + src_nbytes, sieve_end);
+
+                if (copy_start < copy_end)
+                    H5MM_memcpy((uint8_t *)buf + (copy_start - addr_src),
+                                shared_fo->cache.sieve.sieve_buf + (copy_start - sieve_start),
+                                (size_t)(copy_end - copy_start));
+            } /* end if */
+        }     /* end else */
 
         /* Perform datatype conversion, if necessary */
         if (is_vlen) {

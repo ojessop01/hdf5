@@ -16678,6 +16678,111 @@ error:
 } /* end test_copy_option */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_copy_dataset_open_sieve
+ *
+ * Purpose:     Copy an open contiguous dataset that is larger than the
+ *              sieve buffer, while the buffer has data that hasn't been
+ *              written to the file.
+ *
+ * Return:      Success:        0
+ *              Failure:        number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_copy_dataset_open_sieve(hid_t fcpl_src, hid_t fcpl_dst, hid_t src_fapl, hid_t dst_fapl)
+{
+    hid_t   fid_src = H5I_INVALID_HID, fid_dst = H5I_INVALID_HID; /* File IDs */
+    hid_t   sid = H5I_INVALID_HID, mem_sid = H5I_INVALID_HID;     /* Dataspace IDs */
+    hid_t   did = H5I_INVALID_HID, did2 = H5I_INVALID_HID;        /* Dataset IDs */
+    int    *buf      = NULL;                                      /* Buffer for writing data */
+    int    *rbuf     = NULL;                                      /* Buffer for reading data */
+    hsize_t dims[1]  = {65536};                                   /* Dataset dimensions */
+    hsize_t start[1] = {30000};                                   /* Start of values to change */
+    hsize_t count[1] = {10};                                      /* Number of values to change */
+    hsize_t i;                                                    /* Local index variable */
+    char    src_filename[NAME_BUF_SIZE];
+    char    dst_filename[NAME_BUF_SIZE];
+
+    TESTING("H5Ocopy(): open contiguous dataset with unflushed data");
+
+    if (NULL == (buf = (int *)malloc(dims[0] * sizeof(int))))
+        TEST_ERROR;
+    if (NULL == (rbuf = (int *)malloc(dims[0] * sizeof(int))))
+        TEST_ERROR;
+    for (i = 0; i < dims[0]; i++)
+        buf[i] = (int)i;
+
+    h5_fixname(FILENAME[0], src_fapl, src_filename, sizeof src_filename);
+    h5_fixname(FILENAME[1], dst_fapl, dst_filename, sizeof dst_filename);
+    if ((fid_src = H5Fcreate(src_filename, H5F_ACC_TRUNC, fcpl_src, src_fapl)) < 0)
+        TEST_ERROR;
+    if ((fid_dst = H5Fcreate(dst_filename, H5F_ACC_TRUNC, fcpl_dst, dst_fapl)) < 0)
+        TEST_ERROR;
+
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid_src, NAME_DATASET_SIMPLE, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT,
+                          H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf) < 0)
+        TEST_ERROR;
+
+    /* Change a few values in the middle, which stay in the sieve buffer */
+    for (i = start[0]; i < start[0] + count[0]; i++)
+        buf[i] = -(int)i;
+    if (H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL) < 0)
+        TEST_ERROR;
+    if ((mem_sid = H5Screate_simple(1, count, NULL)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_NATIVE_INT, mem_sid, sid, H5P_DEFAULT, &buf[start[0]]) < 0)
+        TEST_ERROR;
+
+    if (H5Ocopy(fid_src, NAME_DATASET_SIMPLE, fid_dst, NAME_DATASET_SIMPLE, H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    if ((did2 = H5Dopen2(fid_dst, NAME_DATASET_SIMPLE, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dread(did2, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (memcmp(buf, rbuf, dims[0] * sizeof(int)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(did2) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+    if (H5Sclose(mem_sid) < 0)
+        TEST_ERROR;
+    if (H5Sclose(sid) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid_dst) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid_src) < 0)
+        TEST_ERROR;
+    free(buf);
+    free(rbuf);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did2);
+        H5Dclose(did);
+        H5Sclose(mem_sid);
+        H5Sclose(sid);
+        H5Fclose(fid_dst);
+        H5Fclose(fid_src);
+    }
+    H5E_END_TRY
+    free(buf);
+    free(rbuf);
+    return 1;
+} /* end test_copy_dataset_open_sieve */
+
+/*-------------------------------------------------------------------------
  * Function:    test_copy_dataset_open
  *
  * Purpose:     To ensure that H5Ocopy() copies data of opened dataset correctly.
@@ -17310,6 +17415,7 @@ main(void)
                                     H5O_COPY_WITHOUT_ATTR_FLAG | H5O_COPY_PRESERVE_NULL_FLAG, true,
                                     "H5Ocopy(): preserve NULL messages");
         nerrors += test_copy_dataset_open(fcpl_src, fcpl_dst, src_fapl, dst_fapl);
+        nerrors += test_copy_dataset_open_sieve(fcpl_src, fcpl_dst, src_fapl, dst_fapl);
 
         /* Tests that do not use attributes and do not need to be tested
          * multiple times for different attribute configurations */
