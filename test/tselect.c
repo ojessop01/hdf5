@@ -16192,6 +16192,37 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_bounds_zero(): Test that selection bounds can't be
+**      retrieved when the extent has a zero-sized dimension.
+**
+****************************************************************/
+static void
+test_select_bounds_zero(void)
+{
+    hid_t   sid;                           /* Dataspace ID */
+    hsize_t dims[2] = {0, 10};             /* Dataspace dimensions */
+    hsize_t low_bounds[2], high_bounds[2]; /* Selection bounds */
+    herr_t  ret;                           /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing selection bounds with a zero-sized dimension\n"));
+
+    sid = H5Screate_simple(2, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    H5E_BEGIN_TRY
+    {
+        ret = H5Sget_select_bounds(sid, low_bounds, high_bounds);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Sget_select_bounds");
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_bounds_zero() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16369,6 +16400,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test selection bounds with & without offsets */
     test_select_bounds();
+
+    /* Test selection bounds with a zero-sized dimension */
+    test_select_bounds_zero();
 
     /* Test 'regular' hyperslab query routines */
     test_hyper_regular();

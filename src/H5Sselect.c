@@ -623,6 +623,10 @@ H5Sget_select_bounds(hid_t spaceid, hsize_t start[] /*out*/, hsize_t end[] /*out
     if (NULL == (space = (H5S_t *)H5I_object_verify(spaceid, H5I_DATASPACE)))
         HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not a dataspace");
 
+    /* An empty selection has no bounds.  This includes "all" for a zero-sized extent. */
+    if (H5S_GET_SELECT_NPOINTS(space) == 0)
+        HGOTO_ERROR(H5E_DATASPACE, H5E_BADSELECT, FAIL, "no elements selected");
+
     ret_value = H5S_SELECT_BOUNDS(space, start, end);
 
 done:
