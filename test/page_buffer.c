@@ -48,6 +48,7 @@ static unsigned test_lru_processing(hid_t orig_fapl, const char *driver_name);
 static unsigned test_min_threshold(hid_t orig_fapl, const char *driver_name);
 static unsigned test_min_threshold_all_meta_types(hid_t orig_fapl, const char *driver_name);
 static unsigned test_stats_collection(hid_t orig_fapl, const char *driver_name);
+static unsigned test_unaligned_read(hid_t orig_fapl, const char *driver_name);
 
 /* helper routines */
 static unsigned create_file(char *filename, hid_t fcpl, hid_t fapl);
@@ -1842,6 +1843,116 @@ error:
 } /* test_min_threshold_all_meta_types */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_unaligned_read()
+ *
+ * Purpose:     Tests a raw data read of several pages that does not start
+ *              at a page boundary, when there are dirty pages in the page
+ *              buffer.
+ *
+ * Return:      0 if test is successful
+ *              1 if test fails
+ *
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+test_unaligned_read(hid_t orig_fapl, const char *driver_name)
+{
+    char    filename[FILENAME_LEN];    /* Filename to use */
+    hid_t   file_id = H5I_INVALID_HID; /* File ID */
+    hid_t   fcpl    = H5I_INVALID_HID;
+    hid_t   fapl    = H5I_INVALID_HID;
+    haddr_t addr    = HADDR_UNDEF;
+    int    *data    = NULL;
+    int    *rbuf    = NULL;
+    H5F_t  *f       = NULL;
+
+    TESTING("Unaligned read with dirty pages");
+
+    h5_fixname(FILENAME[0], orig_fapl, filename, sizeof(filename));
+
+    if ((fapl = H5Pcopy(orig_fapl)) < 0)
+        TEST_ERROR;
+
+    if (set_multi_split(driver_name, fapl, sizeof(int) * 200) != 0)
+        TEST_ERROR;
+
+    if ((data = (int *)calloc(600, sizeof(int))) == NULL)
+        TEST_ERROR;
+    if ((rbuf = (int *)calloc(600, sizeof(int))) == NULL)
+        TEST_ERROR;
+
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_file_space_strategy(fcpl, H5F_FSPACE_STRATEGY_PAGE, 0, (hsize_t)1) < 0)
+        TEST_ERROR;
+    if (H5Pset_file_space_page_size(fcpl, sizeof(int) * 200) < 0)
+        TEST_ERROR;
+    if (H5Pset_page_buffer_size(fapl, sizeof(int) * 2000, 0, 0) < 0)
+        TEST_ERROR;
+
+    if ((file_id = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Get a pointer to the internal file object */
+    if (NULL == (f = (H5F_t *)H5VL_object(file_id)))
+        FAIL_STACK_ERROR;
+
+    /* Write 3 pages of data, which bypasses the page buffer */
+    if (HADDR_UNDEF == (addr = H5MF_alloc(f, H5FD_MEM_DRAW, sizeof(int) * 600)))
+        FAIL_STACK_ERROR;
+    for (int i = 0; i < 600; i++)
+        data[i] = i;
+    if (H5F_block_write(f, H5FD_MEM_DRAW, addr, sizeof(int) * 600, data) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Update an element in each of the pages, so that they are all dirty in the page buffer */
+    for (int i = 100; i < 600; i += 200) {
+        data[i] = -i;
+        if (H5F_block_write(f, H5FD_MEM_DRAW, addr + sizeof(int) * (size_t)i, sizeof(int), &data[i]) < 0)
+            FAIL_STACK_ERROR;
+    }
+
+    /* Read from the middle of the first page to the middle of the last one */
+    if (H5F_block_read(f, H5FD_MEM_DRAW, addr + sizeof(int) * 50, sizeof(int) * 500, rbuf) < 0)
+        FAIL_STACK_ERROR;
+    for (int i = 0; i < 500; i++)
+        if (rbuf[i] != data[i + 50]) {
+            H5_FAILED();
+            AT();
+            printf("    element %d is %d instead of %d\n", i, rbuf[i], data[i + 50]);
+            goto error;
+        }
+
+    if (H5Fclose(file_id) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fcpl) < 0)
+        FAIL_STACK_ERROR;
+    if (H5Pclose(fapl) < 0)
+        FAIL_STACK_ERROR;
+
+    free(data);
+    free(rbuf);
+
+    PASSED();
+
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(fapl);
+        H5Pclose(fcpl);
+        H5Fclose(file_id);
+    }
+    H5E_END_TRY
+
+    free(data);
+    free(rbuf);
+
+    return 1;
+} /* test_unaligned_read */
+
+/*-------------------------------------------------------------------------
  * Function:    test_pb_fapl_tolerance_at_open()
  *
  * Purpose:     Tests if the library tolerates setting fapl page buffer
@@ -2287,6 +2398,7 @@ main(void)
     nerrors += test_min_threshold_all_meta_types(fapl, driver_name);
     nerrors += test_stats_collection(fapl, driver_name);
     nerrors += test_pb_fapl_tolerance_at_open();
+    nerrors += test_unaligned_read(fapl, driver_name);
 
     h5_delete_all_test_files(FILENAME, fapl);
     H5Pclose(fapl);

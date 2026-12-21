@@ -816,10 +816,9 @@ H5PB_read(H5F_shared_t *f_sh, H5FD_mem_t type, haddr_t addr, size_t size, void *
                     } /* end else-if */
                     /* copy the entire fully accessed pages */
                     else {
-                        offset = i * page_buf->page_size;
+                        offset = search_addr - addr;
 
-                        H5MM_memcpy((uint8_t *)buf + (i * page_buf->page_size), page_entry->page_buf_ptr,
-                                    page_buf->page_size);
+                        H5MM_memcpy((uint8_t *)buf + offset, page_entry->page_buf_ptr, page_buf->page_size);
                     } /* end else */
                 }     /* end if */
                 node = H5SL_next(node);
