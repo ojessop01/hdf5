@@ -4809,6 +4809,9 @@ H5S__get_select_hyper_blocklist(H5S_t *space, hsize_t startblock, hsize_t numblo
                     temp_dim--;
                 } /* end while */
             }     /* end if */
+            else
+                /* No more rows, or no more blocks to retrieve */
+                done = true;
 
             /* Re-compute offset & end arrays */
             if (!done)
