@@ -940,8 +940,8 @@ H5G_name_replace(const H5O_link_t *lnk, H5G_names_op_t op, H5F_t *src_file, H5RS
                     /* Determine which type of objects to operate on */
                     switch (obj_type) {
                         case H5O_TYPE_GROUP:
-                            /* Search and replace names through group IDs */
-                            search_group = true;
+                            /* The group can contain any type of object, so we need to search all IDs */
+                            search_group = search_dataset = search_datatype = true;
                             break;
 
                         case H5O_TYPE_DATASET:

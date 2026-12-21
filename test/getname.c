@@ -3747,6 +3747,82 @@ error:
     return 1;
 }
 
+static int
+test_move_group(hid_t fapl)
+{
+    char  filename[1024];
+    hid_t file_id  = H5I_INVALID_HID;
+    hid_t group_id = H5I_INVALID_HID;
+    hid_t space_id = H5I_INVALID_HID;
+    hid_t dset_id  = H5I_INVALID_HID;
+    hid_t type_id  = H5I_INVALID_HID;
+
+    TESTING("names of objects in a group that is moved and unlinked");
+
+    h5_fixname(FILENAME[1], fapl, filename, sizeof filename);
+    if ((file_id = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+
+    /* Create a dataset and a committed datatype in a group */
+    if ((group_id = H5Gcreate2(file_id, "/g1", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((space_id = H5Screate(H5S_SCALAR)) < 0)
+        TEST_ERROR;
+    if ((dset_id =
+             H5Dcreate2(group_id, "d1", H5T_NATIVE_INT, space_id, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((type_id = H5Tcopy(H5T_NATIVE_INT)) < 0)
+        TEST_ERROR;
+    if (H5Tcommit2(group_id, "t1", type_id, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    /* Move the group */
+    if (H5Lmove(file_id, "/g1", file_id, "/g2", H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (check_name(group_id, "/g2", "/g2") < 0)
+        TEST_ERROR;
+    if (check_name(dset_id, "/g2/d1", "/g2/d1") < 0)
+        TEST_ERROR;
+    if (check_name(type_id, "/g2/t1", "/g2/t1") < 0)
+        TEST_ERROR;
+
+    /* Delete the link to the group */
+    if (H5Ldelete(file_id, "/g2", H5P_DEFAULT) < 0)
+        TEST_ERROR;
+    if (check_name(group_id, "", "") < 0)
+        TEST_ERROR;
+    if (check_name(dset_id, "", "") < 0)
+        TEST_ERROR;
+    if (check_name(type_id, "", "") < 0)
+        TEST_ERROR;
+
+    if (H5Tclose(type_id) < 0)
+        TEST_ERROR;
+    if (H5Dclose(dset_id) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space_id) < 0)
+        TEST_ERROR;
+    if (H5Gclose(group_id) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(type_id);
+        H5Dclose(dset_id);
+        H5Sclose(space_id);
+        H5Gclose(group_id);
+        H5Fclose(file_id);
+    }
+    H5E_END_TRY
+    return 1;
+}
+
 int
 main(void)
 {
@@ -3779,6 +3855,7 @@ main(void)
     }
 
     nerrors += test_elinks(fapl);
+    nerrors += test_move_group(fapl);
 
     /* Close file */
     H5Fclose(file_id);
