@@ -16192,6 +16192,114 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_project_offset(): Test I/O between dataspaces of
+**      different ranks when the selection in memory has an offset.
+**
+****************************************************************/
+static void
+test_select_project_offset(void)
+{
+    hid_t    fapl, fid, did;     /* File access property list, file & dataset IDs */
+    hid_t    fsid, ssid, msid;   /* File, scalar & memory dataspace IDs */
+    hsize_t  fdims[1] = {10};    /* File dataspace dimensions */
+    hsize_t  mdims[2] = {4, 10}; /* Memory dataspace dimensions */
+    hsize_t  start[2] = {1, 0};  /* Hyperslab start */
+    hsize_t  count[2] = {1, 10}; /* Hyperslab size */
+    hsize_t  coord[10][2];       /* Points to select */
+    hssize_t offset[2];          /* Selection offset */
+    int      wbuf[10];           /* Data in the file */
+    int      rbuf[4][10];        /* Buffer to read into */
+    int      use_points, row;    /* Type and location of selection in memory */
+    int      i, j;               /* Local index variables */
+    herr_t   ret;                /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing selection offsets with dataspaces of different ranks\n"));
+
+    for (i = 0; i < 10; i++) {
+        wbuf[i]     = i + 1;
+        coord[i][0] = 1;
+        coord[i][1] = (hsize_t)i;
+    }
+
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_fapl_core(fapl, (size_t)4096, false);
+    CHECK(ret, FAIL, "H5Pset_fapl_core");
+    fid = H5Fcreate(FILENAME, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+    fsid = H5Screate_simple(1, fdims, NULL);
+    CHECK(fsid, H5I_INVALID_HID, "H5Screate_simple");
+    did = H5Dcreate2(fid, "dset", H5T_NATIVE_INT, fsid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+    ret = H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wbuf);
+    CHECK(ret, FAIL, "H5Dwrite");
+    msid = H5Screate_simple(2, mdims, NULL);
+    CHECK(msid, H5I_INVALID_HID, "H5Screate_simple");
+
+    /* Read the dataset into each row of the buffer, by moving the selection from row 1 */
+    for (use_points = 0; use_points < 2; use_points++) {
+        if (use_points) {
+            ret = H5Sselect_elements(msid, H5S_SELECT_SET, (size_t)10, (const hsize_t *)coord);
+            CHECK(ret, FAIL, "H5Sselect_elements");
+        }
+        else {
+            ret = H5Sselect_hyperslab(msid, H5S_SELECT_SET, start, NULL, count, NULL);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        }
+
+        for (row = 0; row < 4; row++) {
+            offset[0] = row - 1;
+            offset[1] = 0;
+            ret       = H5Soffset_simple(msid, offset);
+            CHECK(ret, FAIL, "H5Soffset_simple");
+
+            memset(rbuf, 0, sizeof(rbuf));
+            ret = H5Dread(did, H5T_NATIVE_INT, msid, H5S_ALL, H5P_DEFAULT, rbuf);
+            CHECK(ret, FAIL, "H5Dread");
+            for (i = 0; i < 4; i++)
+                for (j = 0; j < 10; j++)
+                    VERIFY(rbuf[i][j], (i == row) ? wbuf[j] : 0, "H5Dread");
+        }
+    }
+    ret = H5Dclose(did);
+    CHECK(ret, FAIL, "H5Dclose");
+
+    /* Read a single element from a scalar dataset, where all dimensions are removed */
+    ssid = H5Screate(H5S_SCALAR);
+    CHECK(ssid, H5I_INVALID_HID, "H5Screate");
+    did = H5Dcreate2(fid, "scalar", H5T_NATIVE_INT, ssid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+    ret = H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wbuf);
+    CHECK(ret, FAIL, "H5Dwrite");
+    ret = H5Sselect_elements(msid, H5S_SELECT_SET, (size_t)1, (const hsize_t *)coord);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+    offset[0] = 2;
+    offset[1] = 3;
+    ret       = H5Soffset_simple(msid, offset);
+    CHECK(ret, FAIL, "H5Soffset_simple");
+    memset(rbuf, 0, sizeof(rbuf));
+    ret = H5Dread(did, H5T_NATIVE_INT, msid, H5S_ALL, H5P_DEFAULT, rbuf);
+    CHECK(ret, FAIL, "H5Dread");
+    VERIFY(rbuf[3][3], wbuf[0], "H5Dread");
+    VERIFY(rbuf[1][0], 0, "H5Dread");
+
+    ret = H5Dclose(did);
+    CHECK(ret, FAIL, "H5Dclose");
+    ret = H5Sclose(ssid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(msid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(fsid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+} /* test_select_project_offset() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16350,6 +16458,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test "same shape" routine for selections of different rank */
     test_shape_same_dr();
+
+    /* Test selection offsets with dataspaces of different ranks */
+    test_select_project_offset();
 
     /* Test "re-build" routine */
     test_space_rebuild();

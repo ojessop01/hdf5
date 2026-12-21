@@ -129,6 +129,13 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed I/O to the wrong memory location for selections with an offset
+
+   When the dataspace in memory had more dimensions than the dataset, and the selection in
+   memory had an offset set with `H5Soffset_simple()`, the offset was ignored in the extra
+   dimensions. `H5Dread()` and `H5Dwrite()` then used the wrong part of the application's
+   buffer, or memory outside of it. The offset is now applied in all dimensions.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
