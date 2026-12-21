@@ -102,6 +102,13 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed a double free after a failed call to `H5Pset_dataset_io_hyperslab_selection()`
+
+   When a call to `H5Pset_dataset_io_hyperslab_selection()` changed the rank of the
+   selection and then failed, the property list kept a reference to a dataspace that had
+   been freed, and closing the list freed it again. The selection is now cleared in this
+   case.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
