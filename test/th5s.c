@@ -3658,6 +3658,42 @@ test_versionbounds(void)
 
 /****************************************************************
 **
+**  test_h5s_extent_copy_self(): Test copying the extent of a
+**      dataspace onto itself, which should not change it.
+**
+****************************************************************/
+static void
+test_h5s_extent_copy_self(void)
+{
+    hid_t   sid;                             /* Dataspace ID */
+    hsize_t dims[2]    = {4, 5};             /* Dataspace dimensions */
+    hsize_t maxdims[2] = {4, H5S_UNLIMITED}; /* Dataspace maximum dimensions */
+    hsize_t out_dims[2];                     /* Dimensions after copying */
+    hsize_t out_maxdims[2];                  /* Maximum dimensions after copying */
+    int     rank;                            /* Rank after copying */
+    herr_t  ret;                             /* Generic return value */
+
+    sid = H5Screate_simple(2, dims, maxdims);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    ret = H5Sextent_copy(sid, sid);
+    CHECK(ret, FAIL, "H5Sextent_copy");
+
+    rank = H5Sget_simple_extent_ndims(sid);
+    VERIFY(rank, 2, "H5Sget_simple_extent_ndims");
+    if (rank == 2) {
+        rank = H5Sget_simple_extent_dims(sid, out_dims, out_maxdims);
+        VERIFY(rank, 2, "H5Sget_simple_extent_dims");
+        VERIFY(memcmp(dims, out_dims, sizeof(dims)), 0, "H5Sget_simple_extent_dims");
+        VERIFY(memcmp(maxdims, out_maxdims, sizeof(maxdims)), 0, "H5Sget_simple_extent_dims");
+    }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_h5s_extent_copy_self() */
+
+/****************************************************************
+**
 **  test_h5s(): Main H5S (dataspace) testing routine.
 **
 ****************************************************************/
@@ -3712,6 +3748,9 @@ test_h5s(void H5_ATTR_UNUSED *params)
     test_h5s_bug6();         /* Test bug found in H5S__hyper_make_spans() */
     test_h5s_bug7();         /* Test bug found in H5S__hyper_new_span_info() */
     test_versionbounds();    /* Test version bounds with dataspace */
+
+    /* Test copying the extent of a dataspace onto itself */
+    test_h5s_extent_copy_self();
 } /* test_h5s() */
 
 /*-------------------------------------------------------------------------

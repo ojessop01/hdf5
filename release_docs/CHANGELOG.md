@@ -129,6 +129,12 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed `H5Sextent_copy()` losing the extent when copying a dataspace onto itself
+
+   Calling `H5Sextent_copy()` with the same dataspace as source and destination freed the
+   dimensions before copying them, leaving the dataspace with a rank of 0. The call now
+   leaves the dataspace unchanged.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
