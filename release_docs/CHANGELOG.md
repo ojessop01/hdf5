@@ -159,6 +159,11 @@ documented.
 
 Fixes GitHub issue #6757.
 
+### Fixed a crash in dataset I/O with `H5S_PLIST` if no selection was set
+
+   `H5Dread()` and `H5Dwrite()` with `H5S_PLIST` crashed if the selection had not been set
+   with `H5Pset_dataset_io_hyperslab_selection()`. They now return an error.
+
 ### Fixed a heap buffer overflow when reading a corrupted version 2 B-tree node
 
    The record count for a version 2 B-tree node is read from the file and was not checked against the node's capacity. A corrupted file could declare more records than a node can hold, causing reads past the end of the node image. The library now rejects such a node when it is loaded.
