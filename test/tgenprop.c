@@ -2215,6 +2215,58 @@ test_genprop_deprec_list(void)
 
 /****************************************************************
 **
+**  test_genprop_unregister_list(): Test using a property list
+**      after a property it has changed is removed from its class
+**
+****************************************************************/
+static void
+test_genprop_unregister_list(void)
+{
+    hid_t  cid1;             /* Property class ID */
+    hid_t  lid1, lid2;       /* Property list IDs */
+    int    prop1_value = 27; /* Value to set for property #1 */
+    int    value;            /* Value read back */
+    herr_t ret;              /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing Unregistering a Property in Use by a Property List\n"));
+
+    cid1 = H5Pcreate_class(H5P_ROOT, CLASS1_NAME, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK_I(cid1, "H5Pcreate_class");
+    ret =
+        H5Pregister2(cid1, PROP1_NAME, PROP1_SIZE, PROP1_DEF_VALUE, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK_I(ret, "H5Pregister2");
+
+    /* Change the property in a list, then remove it from the class */
+    lid1 = H5Pcreate(cid1);
+    CHECK_I(lid1, "H5Pcreate");
+    ret = H5Pset(lid1, PROP1_NAME, &prop1_value);
+    CHECK_I(ret, "H5Pset");
+    ret = H5Punregister(cid1, PROP1_NAME);
+    CHECK_I(ret, "H5Punregister");
+
+    /* The list, and a copy of it, should keep the changed property */
+    value = 0;
+    ret   = H5Pget(lid1, PROP1_NAME, &value);
+    CHECK_I(ret, "H5Pget");
+    VERIFY(value, prop1_value, "H5Pget");
+    lid2 = H5Pcopy(lid1);
+    CHECK_I(lid2, "H5Pcopy");
+    value = 0;
+    ret   = H5Pget(lid2, PROP1_NAME, &value);
+    CHECK_I(ret, "H5Pget");
+    VERIFY(value, prop1_value, "H5Pget");
+
+    ret = H5Pclose(lid2);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose(lid1);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose_class(cid1);
+    CHECK_I(ret, "H5Pclose_class");
+} /* end test_genprop_unregister_list() */
+
+/****************************************************************
+**
 **  test_genprop(): Main generic property testing routine.
 **
 ****************************************************************/
@@ -2246,6 +2298,9 @@ test_genprop(void H5_ATTR_UNUSED *params)
     test_genprop_equal();    /* Tests for more H5Pequal verification */
     test_genprop_path();     /* Tests for class path verification */
     test_genprop_refcount(); /* Tests for class reference counting */
+
+    /* Test unregistering a property used by a list */
+    test_genprop_unregister_list();
 
 #ifndef H5_NO_DEPRECATED_SYMBOLS
     test_genprop_deprec_class(); /* Tests for deprecated routines */
