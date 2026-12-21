@@ -573,21 +573,26 @@ done:
 herr_t
 H5S_extent_copy(H5S_t *dst, const H5S_t *src)
 {
-    herr_t ret_value = SUCCEED; /* Return value */
+    unsigned old_rank;            /* Rank of the destination space before copying */
+    herr_t   ret_value = SUCCEED; /* Return value */
 
     FUNC_ENTER_NOAPI(FAIL)
 
     assert(dst);
     assert(src);
 
+    old_rank = dst->extent.rank;
+
     /* Copy extent */
     if (H5S__extent_copy_real(&(dst->extent), &(src->extent), true) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTCOPY, FAIL, "can't copy extent");
 
     /* If the selection is 'all', update the number of elements selected in the
-     * destination space */
-    if (H5S_SEL_ALL == H5S_GET_SELECT_TYPE(dst))
-        if (H5S_select_all(dst, false) < 0)
+     * destination space.  Point and hyperslab selections depend on the rank, so
+     * change them to 'all' if it is different. */
+    if (H5S_SEL_ALL == H5S_GET_SELECT_TYPE(dst) ||
+        (H5S_SEL_NONE != H5S_GET_SELECT_TYPE(dst) && dst->extent.rank > 0 && old_rank != dst->extent.rank))
+        if (H5S_select_all(dst, true) < 0)
             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't change selection");
 
 done:
@@ -1254,6 +1259,7 @@ done:
 herr_t
 H5S_set_extent_simple(H5S_t *space, unsigned rank, const hsize_t *dims, const hsize_t *max)
 {
+    unsigned old_rank;            /* Rank of the previous extent */
     unsigned u;                   /* Local index variable */
     herr_t   ret_value = SUCCEED; /* Return value */
 
@@ -1262,6 +1268,8 @@ H5S_set_extent_simple(H5S_t *space, unsigned rank, const hsize_t *dims, const hs
     /* Check args */
     if (rank > H5S_MAX_RANK)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADRANGE, FAIL, "dataspace rank too large: %u", rank);
+
+    old_rank = space->extent.rank;
 
     /* shift out of the previous state to a "simple" dataspace.  */
     if (H5S__extent_release(&space->extent) < 0)
@@ -1304,9 +1312,11 @@ H5S_set_extent_simple(H5S_t *space, unsigned rank, const hsize_t *dims, const hs
     memset(space->select.offset, 0, sizeof(hsize_t) * space->extent.rank);
     space->select.offset_changed = false;
 
-    /* If the selection is 'all', update the number of elements selected */
-    if (H5S_GET_SELECT_TYPE(space) == H5S_SEL_ALL)
-        if (H5S_select_all(space, false) < 0)
+    /* If the selection is 'all', update the number of elements selected.  Point and hyperslab
+     * selections depend on the rank, so change them to 'all' if it is different. */
+    if (H5S_GET_SELECT_TYPE(space) == H5S_SEL_ALL ||
+        (H5S_GET_SELECT_TYPE(space) != H5S_SEL_NONE && rank > 0 && old_rank != rank))
+        if (H5S_select_all(space, true) < 0)
             HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't change selection");
 
 done:
