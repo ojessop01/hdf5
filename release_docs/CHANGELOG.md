@@ -129,6 +129,13 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed corrupted selections when combining overlapping hyperslabs
+
+   Combining two hyperslabs with the same stride and block using `H5S_SELECT_OR` gave a
+   selection with too few blocks if the hyperslab that starts first also ends last.
+   Reading or writing with the selection could then access the wrong elements or memory
+   outside of the application's buffer.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
