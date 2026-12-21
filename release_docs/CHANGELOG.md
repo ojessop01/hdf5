@@ -102,6 +102,11 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed a buffer overflow when loading a metadata cache image from a file with small addresses
+
+   Opening a file with a metadata cache image could write past the end of a buffer if the
+   size of addresses in the file, as set with `H5Pset_sizes()`, was less than 8 bytes.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source

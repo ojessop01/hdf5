@@ -7745,6 +7745,126 @@ evict_on_close_test(bool H5_ATTR_PARALLEL_UNUSED single_file_vfd)
 } /* evict_on_close_test() */
 
 /*-------------------------------------------------------------------------
+ * Function:    addr_size_test()
+ *
+ * Purpose:     Verify that a cache image can be loaded from a file with
+ *              4-byte addresses. The attributes are in dense storage, so
+ *              that there are entries with flush dependency parents.
+ *
+ * Return:      0 if test is successful
+ *              1 if test fails
+ *
+ *-------------------------------------------------------------------------
+ */
+static unsigned
+addr_size_test(bool single_file_vfd)
+{
+    char                      filename[512];
+    char                      name[32];
+    hid_t                     fcpl = H5I_INVALID_HID, fapl = H5I_INVALID_HID, gcpl = H5I_INVALID_HID;
+    hid_t                     fid = H5I_INVALID_HID, gid = H5I_INVALID_HID;
+    hid_t                     sid = H5I_INVALID_HID, aid = H5I_INVALID_HID;
+    H5AC_cache_image_config_t config = {H5AC__CURR_CACHE_IMAGE_CONFIG_VERSION, true, false,
+                                        H5AC__CACHE_IMAGE__ENTRY_AGEOUT__NONE};
+    int                       val;
+
+    TESTING("Cache image with 4-byte addresses");
+
+    /* Check for VFD that is a single file */
+    if (!single_file_vfd) {
+        SKIPPED();
+        puts("    Cache image not supported with the current VFD.");
+        return 0;
+    }
+
+    if (h5_fixname(FILENAMES[0], H5P_DEFAULT, filename, sizeof(filename)) == NULL)
+        TEST_ERROR;
+
+    /* Create a file with a cache image */
+    if ((fcpl = H5Pcreate(H5P_FILE_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_sizes(fcpl, (size_t)4, (size_t)8) < 0)
+        TEST_ERROR;
+    if ((fapl = h5_fileaccess()) < 0)
+        TEST_ERROR;
+    if (H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST) < 0)
+        TEST_ERROR;
+    if (H5Pset_mdc_image_config(fapl, &config) < 0)
+        TEST_ERROR;
+    if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, fcpl, fapl)) < 0)
+        TEST_ERROR;
+    if ((gcpl = H5Pcreate(H5P_GROUP_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_attr_phase_change(gcpl, 0, 0) < 0)
+        TEST_ERROR;
+    if ((gid = H5Gcreate2(fid, "group", H5P_DEFAULT, gcpl, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate(H5S_SCALAR)) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 40; i++) {
+        snprintf(name, sizeof(name), "attr_%d", i);
+        if ((aid = H5Acreate2(gid, name, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5Awrite(aid, H5T_NATIVE_INT, &i) < 0)
+            TEST_ERROR;
+        if (H5Aclose(aid) < 0)
+            TEST_ERROR;
+    }
+    if (H5Gclose(gid) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+
+    /* Open the file, which loads the cache image, and check the attributes */
+    if ((fid = H5Fopen(filename, H5F_ACC_RDONLY, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if ((gid = H5Gopen2(fid, "group", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 40; i++) {
+        snprintf(name, sizeof(name), "attr_%d", i);
+        if ((aid = H5Aopen(gid, name, H5P_DEFAULT)) < 0)
+            TEST_ERROR;
+        if (H5Aread(aid, H5T_NATIVE_INT, &val) < 0)
+            TEST_ERROR;
+        if (val != i)
+            TEST_ERROR;
+        if (H5Aclose(aid) < 0)
+            TEST_ERROR;
+    }
+
+    if (H5Gclose(gid) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+    if (H5Sclose(sid) < 0)
+        TEST_ERROR;
+    if (H5Pclose(gcpl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fcpl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    HDremove(filename);
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Aclose(aid);
+        H5Gclose(gid);
+        H5Sclose(sid);
+        H5Pclose(gcpl);
+        H5Pclose(fcpl);
+        H5Pclose(fapl);
+        H5Fclose(fid);
+    }
+    H5E_END_TRY
+    return 1;
+} /* addr_size_test() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Run tests on the cache code contained in H5C.c
@@ -7799,6 +7919,7 @@ main(void)
 
     nerrs += get_free_sections_test(single_file_vfd);
     nerrs += evict_on_close_test(single_file_vfd);
+    nerrs += addr_size_test(single_file_vfd);
 
     return (nerrs > 0);
 
