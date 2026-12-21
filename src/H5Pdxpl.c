@@ -1065,7 +1065,7 @@ H5Pget_data_transform(hid_t plist_id, char *expression /*out*/, size_t size)
 
     /* Copy into application buffer */
     len = strlen(pexp);
-    if (expression) {
+    if (expression && size > 0) {
         strncpy(expression, pexp, size);
         if (len >= size)
             expression[size - 1] = '\0';

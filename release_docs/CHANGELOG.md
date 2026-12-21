@@ -142,6 +142,12 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed writes before the buffer in `H5Pget` functions with a size of zero
+
+   `H5Pget_data_transform()`, `H5Pget_driver_config_str()`, `H5Pget_efile_prefix()`,
+   `H5Pget_elink_prefix()` and `H5Pget_virtual_prefix()` wrote to the byte before the
+   buffer if they were called with a buffer and a size of zero.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer

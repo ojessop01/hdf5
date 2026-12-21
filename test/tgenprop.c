@@ -2215,6 +2215,69 @@ test_genprop_deprec_list(void)
 
 /****************************************************************
 **
+**  test_genprop_get_string_size(): Test functions that return a
+**      string from a property list, with a buffer size of zero.
+**
+****************************************************************/
+static void
+test_genprop_get_string_size(void)
+{
+    hid_t   dxpl, dapl, lapl, fapl; /* Property list IDs */
+    char    buf[4] = "abc";         /* Buffer, only the end is passed to the functions */
+    ssize_t len;                    /* Length of string */
+    herr_t  ret;                    /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing strings from property lists with a buffer size of zero\n"));
+
+    dxpl = H5Pcreate(H5P_DATASET_XFER);
+    CHECK(dxpl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_data_transform(dxpl, "x+1");
+    CHECK(ret, FAIL, "H5Pset_data_transform");
+    len = H5Pget_data_transform(dxpl, buf + 2, (size_t)0);
+    VERIFY(len, 3, "H5Pget_data_transform");
+    VERIFY_STR(buf, "abc", "H5Pget_data_transform");
+    ret = H5Pclose(dxpl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    dapl = H5Pcreate(H5P_DATASET_ACCESS);
+    CHECK(dapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_efile_prefix(dapl, "path");
+    CHECK(ret, FAIL, "H5Pset_efile_prefix");
+    len = H5Pget_efile_prefix(dapl, buf + 2, (size_t)0);
+    VERIFY(len, 4, "H5Pget_efile_prefix");
+    VERIFY_STR(buf, "abc", "H5Pget_efile_prefix");
+    ret = H5Pset_virtual_prefix(dapl, "path");
+    CHECK(ret, FAIL, "H5Pset_virtual_prefix");
+    len = H5Pget_virtual_prefix(dapl, buf + 2, (size_t)0);
+    VERIFY(len, 4, "H5Pget_virtual_prefix");
+    VERIFY_STR(buf, "abc", "H5Pget_virtual_prefix");
+    ret = H5Pclose(dapl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    lapl = H5Pcreate(H5P_LINK_ACCESS);
+    CHECK(lapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_elink_prefix(lapl, "path");
+    CHECK(ret, FAIL, "H5Pset_elink_prefix");
+    len = H5Pget_elink_prefix(lapl, buf + 2, (size_t)0);
+    VERIFY(len, 4, "H5Pget_elink_prefix");
+    VERIFY_STR(buf, "abc", "H5Pget_elink_prefix");
+    ret = H5Pclose(lapl);
+    CHECK(ret, FAIL, "H5Pclose");
+
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_driver_by_name(fapl, "sec2", "config");
+    CHECK(ret, FAIL, "H5Pset_driver_by_name");
+    len = H5Pget_driver_config_str(fapl, buf + 2, (size_t)0);
+    VERIFY(len, 6, "H5Pget_driver_config_str");
+    VERIFY_STR(buf, "abc", "H5Pget_driver_config_str");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+} /* test_genprop_get_string_size() */
+
+/****************************************************************
+**
 **  test_genprop(): Main generic property testing routine.
 **
 ****************************************************************/
@@ -2246,6 +2309,9 @@ test_genprop(void H5_ATTR_UNUSED *params)
     test_genprop_equal();    /* Tests for more H5Pequal verification */
     test_genprop_path();     /* Tests for class path verification */
     test_genprop_refcount(); /* Tests for class reference counting */
+
+    /* Test functions that return a string with a buffer size of zero */
+    test_genprop_get_string_size();
 
 #ifndef H5_NO_DEPRECATED_SYMBOLS
     test_genprop_deprec_class(); /* Tests for deprecated routines */
