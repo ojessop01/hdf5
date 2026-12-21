@@ -14367,6 +14367,105 @@ error:
 #undef VERTNAME
 
 /*-------------------------------------------------------------------------
+ * Function:    test_conv_ref_error
+ *
+ * Purpose:     Tests writing references when one of them can't be converted.
+ *
+ * Return:      Success:    0
+ *
+ *              Failure:    number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_conv_ref_error(void)
+{
+    hsize_t   dims[1] = {2};
+    hid_t     fapl_id = H5I_INVALID_HID, space_id = H5I_INVALID_HID;
+    hid_t     file1_id = H5I_INVALID_HID, file2_id = H5I_INVALID_HID;
+    hid_t     dset_id = H5I_INVALID_HID;
+    H5R_ref_t refs[2];
+    char      filename1[1024], filename2[1024];
+    herr_t    ret;
+
+    TESTING("writing references that can't be converted");
+
+    memset(refs, 0, sizeof(refs));
+
+    if ((fapl_id = h5_fileaccess()) < 0)
+        TEST_ERROR;
+    h5_fixname(FILENAME[0], fapl_id, filename1, sizeof(filename1));
+    h5_fixname(FILENAME[1], fapl_id, filename2, sizeof(filename2));
+    if ((space_id = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+
+    /* Write references to an object in another file */
+    if ((file1_id = H5Fcreate(filename1, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id)) < 0)
+        TEST_ERROR;
+    if ((file2_id = H5Fcreate(filename2, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id)) < 0)
+        TEST_ERROR;
+    if ((dset_id =
+             H5Dcreate2(file1_id, "refs", H5T_STD_REF, space_id, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 2; i++)
+        if (H5Rcreate_object(file2_id, "/", H5P_DEFAULT, &refs[i]) < 0)
+            TEST_ERROR;
+    if (H5Dwrite(dset_id, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs) < 0)
+        TEST_ERROR;
+    for (int i = 0; i < 2; i++)
+        if (H5Rdestroy(&refs[i]) < 0)
+            TEST_ERROR;
+    if (H5Fclose(file2_id) < 0)
+        TEST_ERROR;
+
+    /* Read them back while the other file is closed, and replace the first with a reference to this
+     * file.  The second one then can't be written, as the file that it refers to isn't open. */
+    if (H5Dread(dset_id, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs) < 0)
+        TEST_ERROR;
+    if (H5Rdestroy(&refs[0]) < 0)
+        TEST_ERROR;
+    if (H5Rcreate_object(file1_id, "refs", H5P_DEFAULT, &refs[0]) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        ret = H5Dwrite(dset_id, H5T_STD_REF, H5S_ALL, H5S_ALL, H5P_DEFAULT, refs);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+
+    for (int i = 0; i < 2; i++)
+        if (H5Rdestroy(&refs[i]) < 0)
+            TEST_ERROR;
+    if (H5Dclose(dset_id) < 0)
+        TEST_ERROR;
+    if (H5Fclose(file1_id) < 0)
+        TEST_ERROR;
+    if (H5Sclose(space_id) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fapl_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Rdestroy(&refs[0]);
+        H5Rdestroy(&refs[1]);
+        H5Dclose(dset_id);
+        H5Fclose(file1_id);
+        H5Fclose(file2_id);
+        H5Sclose(space_id);
+        H5Pclose(fapl_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the datatype interface.
@@ -14481,6 +14580,7 @@ main(void)
 
     if (!driver_is_parallel) {
         nerrors += test_utf_ascii_conv();
+        nerrors += test_conv_ref_error();
     }
 
     nerrors += test_app_conv_ids();
