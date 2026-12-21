@@ -16192,6 +16192,63 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_select_adjust_offset(): Test the limit for adjusting a
+**      selection that has an offset.
+**
+****************************************************************/
+static void
+test_select_adjust_offset(void)
+{
+    hid_t    sid;                            /* Dataspace ID */
+    hsize_t  dims[1]  = {20};                /* Dataspace dimensions */
+    hsize_t  start[1] = {2}, count[1] = {3}; /* Hyperslab start and count */
+    hsize_t  low_bounds[1], high_bounds[1];  /* Selection bounds */
+    hssize_t offset[1] = {5};                /* Selection offset */
+    hssize_t adjust[1];                      /* Offset to subtract */
+    int      use_points;                     /* Whether to select a point */
+    herr_t   ret;                            /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing adjusting selections with an offset\n"));
+
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Soffset_simple(sid, offset);
+    CHECK(ret, FAIL, "H5Soffset_simple");
+
+    for (use_points = 0; use_points < 2; use_points++) {
+        if (use_points) {
+            ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, start);
+            CHECK(ret, FAIL, "H5Sselect_elements");
+        }
+        else {
+            ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, NULL);
+            CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        }
+
+        /* The first coordinate is 2, so it can't be moved by 3 */
+        adjust[0] = 3;
+        H5E_BEGIN_TRY
+        {
+            ret = H5Sselect_adjust(sid, adjust);
+        }
+        H5E_END_TRY
+        VERIFY(ret, FAIL, "H5Sselect_adjust");
+
+        adjust[0] = 2;
+        ret       = H5Sselect_adjust(sid, adjust);
+        CHECK(ret, FAIL, "H5Sselect_adjust");
+        ret = H5Sget_select_bounds(sid, low_bounds, high_bounds);
+        CHECK(ret, FAIL, "H5Sget_select_bounds");
+        VERIFY(low_bounds[0], 5, "H5Sget_select_bounds");
+    }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_select_adjust_offset() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16369,6 +16426,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test selection bounds with & without offsets */
     test_select_bounds();
+
+    /* Test adjusting a selection that has an offset */
+    test_select_adjust_offset();
 
     /* Test 'regular' hyperslab query routines */
     test_hyper_regular();

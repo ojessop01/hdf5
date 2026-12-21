@@ -102,6 +102,13 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed `H5Sselect_adjust()` accepting adjustments that move a selection below zero
+
+   For a selection with a positive offset, set with `H5Soffset_simple()`,
+   `H5Sselect_adjust()` accepted adjustments that made its coordinates negative, which
+   corrupted the selection. It now returns an error, as it does for selections without an
+   offset.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
