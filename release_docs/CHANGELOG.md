@@ -159,6 +159,11 @@ documented.
 
 Fixes GitHub issue #6757.
 
+### Fixed writes before the buffer in `H5Eget_msg()` and `H5Eget_class_name()` with a size of zero
+
+   Both functions wrote to the byte before the buffer if they were called with a buffer
+   and a size of zero.
+
 ### Fixed a heap buffer overflow when reading a corrupted version 2 B-tree node
 
    The record count for a version 2 B-tree node is read from the file and was not checked against the node's capacity. A corrupted file could declare more records than a node can hold, causing reads past the end of the node image. The library now rejects such a node when it is loaded.
