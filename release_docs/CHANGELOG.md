@@ -102,6 +102,11 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed collective I/O with irregular hyperslabs that have an offset
+
+   The offset from `H5Soffset_simple()` was ignored for irregular hyperslab selections in
+   collective I/O with the MPI-IO driver, so the wrong elements were read or written.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source

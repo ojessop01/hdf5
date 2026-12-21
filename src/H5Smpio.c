@@ -76,8 +76,8 @@ static herr_t H5S__mpio_reg_hyper_type(H5S_t *space, size_t elmt_size, MPI_Datat
 static herr_t H5S__mpio_span_hyper_type(const H5S_t *space, size_t elmt_size, MPI_Datatype *new_type,
                                         int *count, bool *is_derived_type);
 static herr_t H5S__release_datatype(H5S_mpio_mpitype_list_t *type_list);
-static herr_t H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t elmt_size,
-                                   const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
+static herr_t H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, const hssize_t *offset,
+                                   size_t elmt_size, const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
                                    H5S_mpio_mpitype_list_t *type_list, unsigned op_info_i, uint64_t op_gen);
 
 /*****************************/
@@ -918,8 +918,8 @@ H5S__mpio_span_hyper_type(const H5S_t *space, size_t elmt_size, MPI_Datatype *ne
     /* Always use op_info[0] since we own this op_info, so there can be no
      * simultaneous operations */
     type_list.head = type_list.tail = NULL;
-    if (H5S__obtain_datatype(space->select.sel_info.hslab->span_lst, down, elmt_size, &elmt_type, &span_type,
-                             &type_list, 0, op_gen) < 0)
+    if (H5S__obtain_datatype(space->select.sel_info.hslab->span_lst, down, space->select.offset, elmt_size,
+                             &elmt_type, &span_type, &type_list, 0, op_gen) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "couldn't obtain MPI derived data type");
     if (MPI_SUCCESS != (mpi_code = MPI_Type_dup(span_type, new_type)))
         HMPI_GOTO_ERROR(FAIL, "MPI_Type_dup failed", mpi_code)
@@ -999,8 +999,8 @@ done:
  *-------------------------------------------------------------------------
  */
 static herr_t
-H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t elmt_size,
-                     const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
+H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, const hssize_t *offset,
+                     size_t elmt_size, const MPI_Datatype *elmt_type, MPI_Datatype *span_type,
                      H5S_mpio_mpitype_list_t *type_list, unsigned op_info_i, uint64_t op_gen)
 {
     H5S_hyper_span_t *span;                  /* Hyperslab span to iterate with */
@@ -1065,7 +1065,7 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                 nelmts = (span->high - span->low) + 1;
 
                 /* Store displacement & block length */
-                disp[outercount] = (MPI_Aint)elmt_size * (MPI_Aint)span->low;
+                disp[outercount] = (MPI_Aint)elmt_size * ((MPI_Aint)span->low + (MPI_Aint)*offset);
                 H5_CHECK_OVERFLOW(nelmts, hsize_t, int);
                 blocklen[outercount] = (int)nelmts;
 
@@ -1164,12 +1164,12 @@ H5S__obtain_datatype(H5S_hyper_span_info_t *spans, const hsize_t *down, size_t e
                 /* Displacement should be in byte and should have dimension information */
                 /* First using MPI Type vector to build derived data type for this span only */
                 /* Need to calculate the disp in byte for this dimension. */
-                disp[outercount]     = (MPI_Aint)span->low * stride;
+                disp[outercount]     = ((MPI_Aint)span->low + (MPI_Aint)*offset) * stride;
                 blocklen[outercount] = 1;
 
                 /* Generate MPI datatype for next dimension down */
-                if (H5S__obtain_datatype(span->down, down + 1, elmt_size, elmt_type, &down_type, type_list,
-                                         op_info_i, op_gen) < 0)
+                if (H5S__obtain_datatype(span->down, down + 1, offset + 1, elmt_size, elmt_type, &down_type,
+                                         type_list, op_info_i, op_gen) < 0)
                     HGOTO_ERROR(H5E_DATASPACE, H5E_BADTYPE, FAIL, "couldn't obtain MPI derived data type");
 
                 /* Compute the number of elements to attempt in this span */
