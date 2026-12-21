@@ -1713,6 +1713,36 @@ test_appropriate_ids(void)
     return 0;
 }
 
+/* Test looking up an ID after its type was cleared */
+static int
+test_find_after_clear_type(void)
+{
+    H5I_type_t type; /* New ID type */
+    hid_t      id;   /* ID that will be removed */
+    htri_t     valid;
+    herr_t     ret;
+
+    type = H5Iregister_type2(0, free_wrapper);
+    CHECK(type, H5I_BADID, "H5Iregister_type2");
+    id = H5Iregister(type, malloc(sizeof(int)));
+    CHECK(id, H5I_INVALID_HID, "H5Iregister");
+
+    ret = H5Iclear_type(type, true);
+    CHECK(ret, FAIL, "H5Iclear_type");
+
+    /* Release the memory of the ID from the library's free lists too */
+    ret = H5garbage_collect();
+    CHECK(ret, FAIL, "H5garbage_collect");
+
+    valid = H5Iis_valid(id);
+    VERIFY(valid, false, "H5Iis_valid");
+
+    ret = H5Idestroy_type(type);
+    CHECK(ret, FAIL, "H5Idestroy_type");
+
+    return 0;
+}
+
 void
 test_ids(void H5_ATTR_UNUSED *params)
 {
@@ -1739,4 +1769,6 @@ test_ids(void H5_ATTR_UNUSED *params)
         TestErrPrintf("Future ID test failed\n");
     if (test_appropriate_ids() < 0)
         TestErrPrintf("Detection of inappropriate ID test failed\n");
+    if (test_find_after_clear_type() < 0)
+        TestErrPrintf("ID lookup after H5Iclear_type test failed\n");
 }
