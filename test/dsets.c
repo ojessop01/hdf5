@@ -17425,6 +17425,12 @@ error:
 static herr_t
 test_h5s_plist(void)
 {
+    /* Overlapping 2-D hyperslab selection */
+    const hsize_t bad_start[2]  = {0, 0};
+    const hsize_t bad_stride[2] = {1, 1};
+    const hsize_t bad_count[2]  = {2, 2};
+    const hsize_t bad_block[2]  = {2, 2};
+
     hid_t    file_id                     = H5I_INVALID_HID; /* File ID */
     char     filename[FILENAME_BUF_SIZE] = "";
     hid_t    dset_id                     = H5I_INVALID_HID; /* Dataset ID */
@@ -17598,6 +17604,16 @@ test_h5s_plist(void)
     for (u = 0; u < count; u++)
         if (buf[u] != (int)(u + start))
             TEST_ERROR;
+
+    /* Change the rank with an invalid (overlapping) selection, which should fail and clear the selection */
+    H5E_BEGIN_TRY
+    {
+        ret = H5Pset_dataset_io_hyperslab_selection(dxpl_id_copy, 2, H5S_SELECT_SET, bad_start, bad_stride,
+                                                    bad_count, bad_block);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
 
     /* Close the copy */
     if (FAIL == H5Pclose(dxpl_id_copy))
