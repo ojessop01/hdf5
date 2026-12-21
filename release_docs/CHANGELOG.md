@@ -129,6 +129,13 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed the loss of object and region references in files with small addresses
+
+   If a file had been created with 2 or 4-byte addresses, using `H5Pset_sizes()`, only a
+   part of the references of type `H5T_STD_REF_OBJ` or `H5T_STD_REF_DSETREG` in a dataset
+   or attribute were stored, although `H5Dwrite()` succeeded. The other references were
+   not valid when they were read.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and

@@ -38,6 +38,75 @@
 H5FL_BLK_DEFINE_STATIC(ref_seq);
 
 /*-------------------------------------------------------------------------
+ * Function:    H5T__conv_ref_compat
+ *
+ * Purpose:     Converts between the deprecated object or region reference
+ *              datatypes in memory and on disk. Both have the address or
+ *              global heap ID at the start, but the size on disk depends on
+ *              the size of addresses in the file, and is different from the
+ *              size in memory if this isn't 8 bytes.
+ *              This is a soft conversion function.
+ *
+ * Return:      Non-negative on success/Negative on failure
+ *
+ *-------------------------------------------------------------------------
+ */
+herr_t
+H5T__conv_ref_compat(const H5T_t *src, const H5T_t *dst, H5T_cdata_t *cdata,
+                     const H5T_conv_ctx_t H5_ATTR_UNUSED *conv_ctx, size_t nelmts, size_t buf_stride,
+                     size_t H5_ATTR_UNUSED bkg_stride, void *buf, void H5_ATTR_UNUSED *bkg)
+{
+    herr_t ret_value = SUCCEED; /* Return value */
+
+    FUNC_ENTER_PACKAGE
+
+    switch (cdata->command) {
+        case H5T_CONV_INIT:
+            cdata->need_bkg = H5T_BKG_NO;
+            break;
+
+        case H5T_CONV_FREE:
+            break;
+
+        case H5T_CONV_CONV: {
+            size_t src_size, dst_size; /* Sizes of a reference */
+            size_t s_stride, d_stride; /* Distances between references */
+            size_t copy_size;          /* Number of bytes to copy */
+
+            if (NULL == src || NULL == dst)
+                HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not a datatype");
+
+            /* Nothing to convert if the sizes are the same */
+            src_size = src->shared->size;
+            dst_size = dst->shared->size;
+            if (src_size == dst_size)
+                break;
+
+            s_stride  = buf_stride ? buf_stride : src_size;
+            d_stride  = buf_stride ? buf_stride : dst_size;
+            copy_size = MIN(src_size, dst_size);
+
+            for (size_t u = 0; u < nelmts; u++) {
+                /* Start with the last element if the references become larger, so that none of them are
+                 * overwritten before they are converted */
+                size_t   elmtno = dst_size > src_size ? nelmts - 1 - u : u;
+                uint8_t *s      = (uint8_t *)buf + elmtno * s_stride;
+                uint8_t *d      = (uint8_t *)buf + elmtno * d_stride;
+
+                memmove(d, s, copy_size);
+                memset(d + copy_size, 0, dst_size - copy_size);
+            } /* end for */
+        } break;
+
+        default: /* Some other command we don't know about yet.*/
+            HGOTO_ERROR(H5E_DATATYPE, H5E_UNSUPPORTED, FAIL, "unknown conversion command");
+    } /* end switch */
+
+done:
+    FUNC_LEAVE_NOAPI(ret_value)
+} /* end H5T__conv_ref_compat() */
+
+/*-------------------------------------------------------------------------
  * Function:    H5T__conv_ref
  *
  * Purpose:     Converts between reference datatypes in memory and on disk.
