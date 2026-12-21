@@ -10833,6 +10833,91 @@ run_fp_int_conv(const char *name)
     return nerrors;
 }
 
+/* Conversion exception callback for test_int_fp_overflow(), counts the overflows */
+static H5T_conv_ret_t
+int_fp_overflow_except(H5T_conv_except_t except_type, hid_t H5_ATTR_UNUSED src_id,
+                       hid_t H5_ATTR_UNUSED dst_id, void H5_ATTR_UNUSED *src_buf,
+                       void H5_ATTR_UNUSED *dst_buf, void *op_data)
+{
+    if (except_type == H5T_CONV_EXCEPT_RANGE_HI)
+        (*(unsigned *)op_data)++;
+
+    return H5T_CONV_UNHANDLED;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_int_fp_overflow
+ *
+ * Purpose:     Tests that software conversions of integers that are too
+ *              large for the floating-point type give infinity.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_int_fp_overflow(void)
+{
+    /* 65504 is the largest 16-bit floating-point value */
+    const int     src[]      = {65504, 65536, 100000, 131071, 131072, 1000000, -65504, -100000};
+    const float   expected[] = {65504.0F,        (float)INFINITY, (float)INFINITY, (float)INFINITY,
+                                (float)INFINITY, (float)INFINITY, -65504.0F,       -(float)INFINITY};
+    float         dst[NELMTS(src)];
+    unsigned char buf[NELMTS(src) * MAX(sizeof(float), sizeof(int))];
+    unsigned      nover   = 0;
+    hid_t         dxpl_id = H5I_INVALID_HID;
+
+    TESTING("overflow in integer -> floating-point conversions");
+
+    if ((dxpl_id = H5Pcreate(H5P_DATASET_XFER)) < 0)
+        TEST_ERROR;
+    if (H5Pset_type_conv_cb(dxpl_id, int_fp_overflow_except, &nover) < 0)
+        TEST_ERROR;
+
+    /* Convert without and then with an exception handler */
+    for (int with_cb = 0; with_cb < 2; with_cb++) {
+        memset(buf, 0, sizeof(buf));
+        memcpy(buf, src, sizeof(src));
+        if (H5Tconvert(H5T_NATIVE_INT, H5T_IEEE_F16BE, NELMTS(src), buf, NULL,
+                       with_cb ? dxpl_id : H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        if (H5Tconvert(H5T_IEEE_F16BE, H5T_NATIVE_FLOAT, NELMTS(src), buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        memcpy(dst, buf, sizeof(dst));
+
+        for (size_t i = 0; i < NELMTS(src); i++)
+            if (memcmp(&dst[i], &expected[i], sizeof(float)) != 0) {
+                H5_FAILED();
+                printf("    %d was converted to %g instead of %g\n", src[i], (double)dst[i],
+                       (double)expected[i]);
+                goto error;
+            }
+    }
+
+    /* All but the two values of +/-65504 overflow */
+    if (nover != NELMTS(src) - 2) {
+        H5_FAILED();
+        printf("    %u range exception(s) raised instead of %u\n", nover, (unsigned)NELMTS(src) - 2);
+        goto error;
+    }
+
+    if (H5Pclose(dxpl_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dxpl_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -10897,6 +10982,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test overflow in software integer-float conversions */
+    nerrors += (unsigned long)test_int_fp_overflow();
 
     /*----------------------------------------------------------------------
      * Software tests
