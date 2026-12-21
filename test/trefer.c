@@ -3871,6 +3871,63 @@ test_reference_perf(void)
 
 /****************************************************************
 **
+**  test_reference_equal_region(): Test H5Requal with references to
+**      different regions of a dataset.
+**
+****************************************************************/
+static void
+test_reference_equal_region(void)
+{
+    hid_t     fid, sid, did;             /* File, dataspace and dataset IDs */
+    hsize_t   dims[1]      = {10};       /* Dataset dimensions */
+    hsize_t   count[1]     = {2};        /* Size of regions */
+    hsize_t   starts[3]    = {0, 8, 0};  /* Start of regions, the last one is equal to the first */
+    hsize_t   coords[2][1] = {{0}, {8}}; /* Points with the same bounds as both regions */
+    H5R_ref_t refs[4];                   /* References */
+    htri_t    equal;                     /* Whether references are equal */
+    herr_t    ret;                       /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing comparison of region references\n"));
+
+    fid = H5Fcreate(FILE_REF_REG_1D, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    did = H5Dcreate2(fid, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+
+    for (int i = 0; i < 3; i++) {
+        ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, &starts[i], NULL, count, NULL);
+        CHECK(ret, FAIL, "H5Sselect_hyperslab");
+        ret = H5Rcreate_region(fid, "dset", sid, H5P_DEFAULT, &refs[i]);
+        CHECK(ret, FAIL, "H5Rcreate_region");
+    }
+    ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)2, (const hsize_t *)coords);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+    ret = H5Rcreate_region(fid, "dset", sid, H5P_DEFAULT, &refs[3]);
+    CHECK(ret, FAIL, "H5Rcreate_region");
+
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            equal = H5Requal(&refs[i], &refs[j]);
+            VERIFY(equal, (i == j || (i != 3 && j != 3 && starts[i] == starts[j])), "H5Requal");
+        }
+
+    for (int i = 0; i < 4; i++) {
+        ret = H5Rdestroy(&refs[i]);
+        CHECK(ret, FAIL, "H5Rdestroy");
+    }
+    ret = H5Dclose(did);
+    CHECK(ret, FAIL, "H5Dclose");
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+} /* test_reference_equal_region() */
+
+/****************************************************************
+**
 **  test_reference(): Main H5R reference testing routine.
 **
 ****************************************************************/
@@ -3914,6 +3971,8 @@ test_reference(void H5_ATTR_UNUSED *params)
     test_reference_attr();        /* Test attribute references */
     test_reference_external();    /* Test external references */
     test_reference_compat_conv(); /* Test operations with old types */
+
+    test_reference_equal_region(); /* Test comparison of region references */
 
     test_reference_perf();
 
