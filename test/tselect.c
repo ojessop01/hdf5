@@ -16192,6 +16192,48 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_project_intersection_low_bounds(): Test projecting an
+**      intersection with points whose second coordinate decreases.
+**
+****************************************************************/
+static void
+test_project_intersection_low_bounds(void)
+{
+    hid_t    src_sid, int_sid, proj_sid;                                 /* Dataspace IDs */
+    hsize_t  dims[3]     = {2, 4, 6};                                    /* Dataspace dimensions */
+    hsize_t  coord[4][3] = {{0, 0, 5}, {0, 1, 2}, {0, 3, 4}, {1, 0, 1}}; /* Points to intersect with */
+    hsize_t  start[3] = {0, 0, 0}, count[3] = {2, 4, 4};                 /* Source & destination hyperslab */
+    hssize_t npoints;                                                    /* Number of elements selected */
+    herr_t   ret;                                                        /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing projecting an intersection with decreasing coordinates\n"));
+
+    src_sid = H5Screate_simple(3, dims, NULL);
+    CHECK(src_sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(src_sid, H5S_SELECT_SET, start, NULL, count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    int_sid = H5Screate_simple(3, dims, NULL);
+    CHECK(int_sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_elements(int_sid, H5S_SELECT_SET, (size_t)4, (const hsize_t *)coord);
+    CHECK(ret, FAIL, "H5Sselect_elements");
+
+    /* Only the second and last points are in the source selection */
+    proj_sid = H5Sselect_project_intersection(src_sid, src_sid, int_sid);
+    CHECK(proj_sid, H5I_INVALID_HID, "H5Sselect_project_intersection");
+    npoints = H5Sget_select_npoints(proj_sid);
+    VERIFY(npoints, 2, "H5Sget_select_npoints");
+
+    ret = H5Sclose(proj_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(int_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(src_sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_project_intersection_low_bounds() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16353,6 +16395,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test "re-build" routine */
     test_space_rebuild();
+
+    /* Test projecting an intersection with decreasing coordinates */
+    test_project_intersection_low_bounds();
 
     /* Test "update diminfo" routine */
     test_space_update_diminfo();

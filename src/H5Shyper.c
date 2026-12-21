@@ -5965,7 +5965,7 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
         if (H5S__hyper_add_span_element_helper(tail_span->down, rank - 1, &coords[1], first_dim_modified) < 0)
             HGOTO_ERROR(H5E_DATASET, H5E_CANTINSERT, FAIL, "can't insert coordinate into span tree");
 
-        /* Check & update high bounds for lower dimensions */
+        /* Check & update low & high bounds for lower dimensions */
         if (*first_dim_modified >= 0) {
             unsigned first_dim;             /* First dimension modified, relative to this span tree */
             bool     first_dim_set = false; /* Whether first dimension modified is set */
@@ -5980,11 +5980,12 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
             /* Iterate through coordinates */
             for (u = first_dim; u < rank; u++) {
                 /* Check if coordinate is outside the bounds for this span tree */
-                if (coords[u] > span_tree->high_bounds[u]) {
-                    /* Update high bounds for this tree */
-                    span_tree->high_bounds[u] = coords[u];
+                if (coords[u] < span_tree->low_bounds[u] || coords[u] > span_tree->high_bounds[u]) {
+                    /* Update bounds for this tree */
+                    span_tree->low_bounds[u]  = MIN(span_tree->low_bounds[u], coords[u]);
+                    span_tree->high_bounds[u] = MAX(span_tree->high_bounds[u], coords[u]);
 
-                    /* Need to signal to higher dimensions if high bounds changed */
+                    /* Need to signal to higher dimensions if bounds changed */
                     if (!first_dim_set) {
                         *first_dim_modified = (int)u;
                         first_dim_set       = true;
@@ -6131,12 +6132,13 @@ H5S__hyper_add_span_element_helper(H5S_hyper_span_info_t *span_tree, unsigned ra
         assert(coords[0] > span_tree->high_bounds[0]);
         span_tree->high_bounds[0] = coords[0];
 
-        /* Update high bounds for dimensions below this one */
-        for (u = 1; u < rank; u++)
-            if (coords[u] > span_tree->high_bounds[u])
-                span_tree->high_bounds[u] = coords[u];
+        /* Update bounds for dimensions below this one */
+        for (u = 1; u < rank; u++) {
+            span_tree->low_bounds[u]  = MIN(span_tree->low_bounds[u], coords[u]);
+            span_tree->high_bounds[u] = MAX(span_tree->high_bounds[u], coords[u]);
+        } /* end for */
 
-        /* Need to signal to higher dimensions that high bounds changed */
+        /* Need to signal to higher dimensions that bounds changed */
         *first_dim_modified = 0;
     } /* end else */
 
