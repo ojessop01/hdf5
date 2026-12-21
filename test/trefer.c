@@ -3871,6 +3871,57 @@ test_reference_perf(void)
 
 /****************************************************************
 **
+**  test_reference_equal_file(): Test H5Requal with references to
+**      objects in different files.
+**
+****************************************************************/
+static void
+test_reference_equal_file(void)
+{
+    hid_t     fid1, fid1b, fid2; /* File IDs */
+    H5R_ref_t ref1, ref1b, ref2; /* References */
+    htri_t    equal;             /* Whether references are equal */
+    herr_t    ret;               /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing comparison of references to different files\n"));
+
+    fid1 = H5Fcreate(FILE_REF_EXT1, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(fid1, H5I_INVALID_HID, "H5Fcreate");
+    fid1b = H5Freopen(fid1);
+    CHECK(fid1b, H5I_INVALID_HID, "H5Freopen");
+    fid2 = H5Fcreate(FILE_REF_EXT2, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(fid2, H5I_INVALID_HID, "H5Fcreate");
+
+    /* The root groups have the same address in both files */
+    ret = H5Rcreate_object(fid1, "/", H5P_DEFAULT, &ref1);
+    CHECK(ret, FAIL, "H5Rcreate_object");
+    ret = H5Rcreate_object(fid1b, "/", H5P_DEFAULT, &ref1b);
+    CHECK(ret, FAIL, "H5Rcreate_object");
+    ret = H5Rcreate_object(fid2, "/", H5P_DEFAULT, &ref2);
+    CHECK(ret, FAIL, "H5Rcreate_object");
+
+    equal = H5Requal(&ref1, &ref1b);
+    VERIFY(equal, true, "H5Requal");
+    equal = H5Requal(&ref1, &ref2);
+    VERIFY(equal, false, "H5Requal");
+
+    ret = H5Rdestroy(&ref1);
+    CHECK(ret, FAIL, "H5Rdestroy");
+    ret = H5Rdestroy(&ref1b);
+    CHECK(ret, FAIL, "H5Rdestroy");
+    ret = H5Rdestroy(&ref2);
+    CHECK(ret, FAIL, "H5Rdestroy");
+    ret = H5Fclose(fid1);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Fclose(fid1b);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Fclose(fid2);
+    CHECK(ret, FAIL, "H5Fclose");
+} /* test_reference_equal_file() */
+
+/****************************************************************
+**
 **  test_reference(): Main H5R reference testing routine.
 **
 ****************************************************************/
@@ -3914,6 +3965,8 @@ test_reference(void H5_ATTR_UNUSED *params)
     test_reference_attr();        /* Test attribute references */
     test_reference_external();    /* Test external references */
     test_reference_compat_conv(); /* Test operations with old types */
+
+    test_reference_equal_file(); /* Test comparison of references to different files */
 
     test_reference_perf();
 
