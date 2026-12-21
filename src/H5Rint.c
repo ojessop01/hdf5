@@ -579,9 +579,24 @@ H5R__equal(const H5R_ref_priv_t *ref1, const H5R_ref_priv_t *ref2)
     if ((ref1->info.obj.filename && (NULL == ref2->info.obj.filename)) ||
         ((NULL == ref1->info.obj.filename) && ref2->info.obj.filename))
         HGOTO_DONE(false);
-    if (ref1->info.obj.filename && ref1->info.obj.filename &&
-        (0 != strcmp(ref1->info.obj.filename, ref2->info.obj.filename)))
-        HGOTO_DONE(false);
+    if (ref1->info.obj.filename) {
+        if (0 != strcmp(ref1->info.obj.filename, ref2->info.obj.filename))
+            HGOTO_DONE(false);
+    }
+    else if (ref1->loc_id != ref2->loc_id && H5I_INVALID_HID != ref1->loc_id &&
+             H5I_INVALID_HID != ref2->loc_id) {
+        H5VL_object_t *vol_obj1, *vol_obj2; /* File objects */
+        bool           same_file = false;   /* Whether the files are the same */
+
+        /* References without a file name have the ID of their file */
+        if (NULL == (vol_obj1 = H5VL_vol_object(ref1->loc_id)) ||
+            NULL == (vol_obj2 = H5VL_vol_object(ref2->loc_id)))
+            HGOTO_ERROR(H5E_REFERENCE, H5E_BADTYPE, FAIL, "invalid location identifier");
+        if (H5VL_file_is_same(vol_obj1, vol_obj2, &same_file) < 0)
+            HGOTO_ERROR(H5E_REFERENCE, H5E_CANTCOMPARE, FAIL, "cannot compare files");
+        if (!same_file)
+            HGOTO_DONE(false);
+    }
 
     switch (ref1->type) {
         case H5R_OBJECT2:

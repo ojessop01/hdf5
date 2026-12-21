@@ -83,6 +83,11 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed the comparison of references to different files in `H5Requal()`
+
+   `H5Requal()` returned true for references to objects at the same address in different
+   files, such as the root groups.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
