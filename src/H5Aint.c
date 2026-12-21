@@ -293,6 +293,10 @@ H5A__create(const H5G_loc_t *loc, const char *attr_name, const H5T_t *type, cons
     assert(type);
     assert(space);
 
+    /* Check for name that is too long, the length with the null terminator is encoded in 16 bits */
+    if (strlen(attr_name) >= UINT16_MAX)
+        HGOTO_ERROR(H5E_ATTR, H5E_BADVALUE, NULL, "attribute name is too long");
+
     /* Check for existing attribute with same name */
     /* (technically, the "attribute create" operation will fail for a duplicated
      *  name, but it's going to be hard to unwind all the special cases on

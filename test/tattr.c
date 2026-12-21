@@ -11962,6 +11962,93 @@ test_attr_delete_last_dense(hid_t fcpl, hid_t fapl)
 
 /****************************************************************
 **
+**  test_attr_long_name(): Test creating and renaming attributes with
+**      the longest name that is supported, and a longer one.
+**
+****************************************************************/
+static void
+test_attr_long_name(void)
+{
+    hid_t  fid, fapl, sid, aid; /* IDs */
+    char  *name;                /* Attribute name */
+    size_t max_len = 65534;     /* Maximum length of name */
+    int    wdata   = 7, rdata;  /* Attribute value */
+    herr_t ret;                 /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing attributes with long names\n"));
+
+    name = (char *)malloc(max_len + 2);
+    CHECK_PTR(name, "malloc");
+    memset(name, 'a', max_len + 1);
+    name[max_len + 1] = '\0';
+
+    /* Use the latest format, for attributes that are larger than the object header */
+    fapl = H5Pcreate(H5P_FILE_ACCESS);
+    CHECK(fapl, H5I_INVALID_HID, "H5Pcreate");
+    ret = H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+    CHECK(ret, FAIL, "H5Pset_libver_bounds");
+    fid = H5Fcreate(FILENAME, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+    sid = H5Screate(H5S_SCALAR);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate");
+
+    /* These names should be rejected */
+    H5E_BEGIN_TRY
+    {
+        aid = H5Acreate2(fid, name, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    }
+    H5E_END_TRY
+    VERIFY(aid, H5I_INVALID_HID, "H5Acreate2");
+    aid = H5Acreate2(fid, "attr", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(aid, H5I_INVALID_HID, "H5Acreate2");
+    ret = H5Awrite(aid, H5T_NATIVE_INT, &wdata);
+    CHECK(ret, FAIL, "H5Awrite");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose");
+    H5E_BEGIN_TRY
+    {
+        ret = H5Arename(fid, "attr", name);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Arename");
+
+    /* The longest name can be used */
+    name[max_len] = '\0';
+    aid           = H5Acreate2(fid, name, H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT);
+    CHECK(aid, H5I_INVALID_HID, "H5Acreate2");
+    ret = H5Awrite(aid, H5T_NATIVE_INT, &wdata);
+    CHECK(ret, FAIL, "H5Awrite");
+    ret = H5Aclose(aid);
+    CHECK(ret, FAIL, "H5Aclose");
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+
+    /* Read both attributes */
+    fid = H5Fopen(FILENAME, H5F_ACC_RDONLY, fapl);
+    CHECK(fid, H5I_INVALID_HID, "H5Fopen");
+    for (int i = 0; i < 2; i++) {
+        aid = H5Aopen(fid, i ? name : "attr", H5P_DEFAULT);
+        CHECK(aid, H5I_INVALID_HID, "H5Aopen");
+        rdata = 0;
+        ret   = H5Aread(aid, H5T_NATIVE_INT, &rdata);
+        CHECK(ret, FAIL, "H5Aread");
+        VERIFY(rdata, wdata, "H5Aread");
+        ret = H5Aclose(aid);
+        CHECK(ret, FAIL, "H5Aclose");
+    }
+
+    ret = H5Fclose(fid);
+    CHECK(ret, FAIL, "H5Fclose");
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Pclose(fapl);
+    CHECK(ret, FAIL, "H5Pclose");
+    free(name);
+} /* test_attr_long_name() */
+
+/****************************************************************
+**
 **  test_attr(): Main H5A (attribute) testing routine.
 **
 ****************************************************************/
@@ -11979,6 +12066,9 @@ test_attr(void H5_ATTR_UNUSED *params)
     herr_t   ret;              /* Generic return value */
 
     MESSAGE(5, ("Testing Attributes\n"));
+
+    /* Test attributes with long names */
+    test_attr_long_name();
 
     fapl = H5Pcreate(H5P_FILE_ACCESS);
     CHECK(fapl, FAIL, "H5Pcreate");

@@ -1099,6 +1099,10 @@ H5O__attr_rename(const H5O_loc_t *loc, const char *old_name, const char *new_nam
     assert(old_name);
     assert(new_name);
 
+    /* Check for name that is too long, the length with the null terminator is encoded in 16 bits */
+    if (strlen(new_name) >= UINT16_MAX)
+        HGOTO_ERROR(H5E_ATTR, H5E_BADVALUE, FAIL, "attribute name is too long");
+
     /* Pin the object header */
     if (NULL == (oh = H5O_pin(loc)))
         HGOTO_ERROR(H5E_ATTR, H5E_CANTPIN, FAIL, "unable to pin object header");
