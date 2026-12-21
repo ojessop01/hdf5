@@ -16192,6 +16192,54 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_hyper_unlim_combine(): Test combining a selection with an
+**      unlimited hyperslab.
+**
+****************************************************************/
+static void
+test_hyper_unlim_combine(void)
+{
+    hid_t    sid;                              /* Dataspace ID */
+    hsize_t  dims[1]    = {10};                /* Dataspace dimensions */
+    hsize_t  maxdims[1] = {H5S_UNLIMITED};     /* Dataspace maximum dimensions */
+    hsize_t  start1[1] = {1}, count1[1] = {5}; /* Existing selection, elements 1 to 5 */
+    hsize_t  start2[1];                        /* Start of unlimited hyperslab */
+    hsize_t  count2[1] = {H5S_UNLIMITED};      /* Count of unlimited hyperslab */
+    hsize_t  ones[1]   = {1};                  /* Stride and block of unlimited hyperslab */
+    hssize_t npoints, expected;                /* Number of elements selected */
+    int      use_null;                         /* Whether the stride and block are NULL */
+    int      use_and;                          /* Which operation to use */
+    herr_t   ret;                              /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing combining a selection with an unlimited hyperslab\n"));
+
+    sid = H5Screate_simple(1, dims, maxdims);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    for (use_null = 0; use_null < 2; use_null++)
+        for (use_and = 0; use_and < 2; use_and++)
+            for (start2[0] = 0; start2[0] < 10; start2[0]++) {
+                ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start1, NULL, count1, NULL);
+                CHECK(ret, FAIL, "H5Sselect_hyperslab");
+                ret = H5Sselect_hyperslab(sid, use_and ? H5S_SELECT_AND : H5S_SELECT_NOTB, start2,
+                                          use_null ? NULL : ones, count2, use_null ? NULL : ones);
+                CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+                /* Number of elements from the existing selection before start2 */
+                expected = (start2[0] < 1) ? 0 : (start2[0] > 6) ? 5 : (hssize_t)start2[0] - 1;
+                if (use_and)
+                    expected = 5 - expected;
+                npoints = H5Sget_select_npoints(sid);
+                VERIFY(npoints, expected, "H5Sget_select_npoints");
+            }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_hyper_unlim_combine() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16375,6 +16423,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test unlimited hyperslab selections */
     test_hyper_unlim();
+
+    /* Test combining a selection with an unlimited hyperslab */
+    test_hyper_unlim_combine();
 
     /* Test the consistency of internal data structures of selection */
     test_internal_consistency();
