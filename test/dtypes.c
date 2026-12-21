@@ -14366,6 +14366,91 @@ error:
 #undef VERANAME
 #undef VERTNAME
 
+/* Conversion function for test_array_conv_register(), converts int to double and adds 1 */
+static herr_t
+array_conv_register_cb(hid_t H5_ATTR_UNUSED src_id, hid_t H5_ATTR_UNUSED dst_id, H5T_cdata_t *cdata,
+                       size_t nelmts, size_t H5_ATTR_UNUSED buf_stride, size_t H5_ATTR_UNUSED bkg_stride,
+                       void *buf, void H5_ATTR_UNUSED *bkg, hid_t H5_ATTR_UNUSED dxpl_id)
+{
+    if (H5T_CONV_INIT == cdata->command)
+        cdata->need_bkg = H5T_BKG_NO;
+    else if (H5T_CONV_CONV == cdata->command)
+        for (size_t i = nelmts; i > 0; i--) {
+            int    val;
+            double conv_val;
+
+            memcpy(&val, (char *)buf + (i - 1) * sizeof(int), sizeof(int));
+            conv_val = val + 1.0;
+            memcpy((char *)buf + (i - 1) * sizeof(double), &conv_val, sizeof(double));
+        }
+
+    return SUCCEED;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_array_conv_register
+ *
+ * Purpose:     Tests that array conversions use the current conversion
+ *              function for their elements after it is changed.
+ *
+ * Return:      Success:    0
+ *
+ *              Failure:    number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_array_conv_register(void)
+{
+    hsize_t dims[1] = {4};
+    double  buf[4];
+    int     src[4] = {1, 2, 3, 4};
+    hid_t   src_id = H5I_INVALID_HID;
+    hid_t   dst_id = H5I_INVALID_HID;
+
+    TESTING("array conversions after registering a conversion function");
+
+    if ((src_id = H5Tarray_create2(H5T_NATIVE_INT, 1, dims)) < 0)
+        TEST_ERROR;
+    if ((dst_id = H5Tarray_create2(H5T_NATIVE_DOUBLE, 1, dims)) < 0)
+        TEST_ERROR;
+
+    /* Convert before registering the function, while it's registered and after unregistering it */
+    for (int step = 0; step < 3; step++) {
+        if (step == 1 && H5Tregister(H5T_PERS_HARD, "array_conv", H5T_NATIVE_INT, H5T_NATIVE_DOUBLE,
+                                     array_conv_register_cb) < 0)
+            TEST_ERROR;
+        if (step == 2 && H5Tunregister(H5T_PERS_HARD, "array_conv", H5T_NATIVE_INT, H5T_NATIVE_DOUBLE,
+                                       array_conv_register_cb) < 0)
+            TEST_ERROR;
+
+        memcpy(buf, src, sizeof(src));
+        if (H5Tconvert(src_id, dst_id, 1, buf, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+        for (int i = 0; i < 4; i++)
+            if (!H5_DBL_ABS_EQUAL(buf[i], src[i] + (step == 1 ? 1.0 : 0.0)))
+                TEST_ERROR;
+    }
+
+    if (H5Tclose(src_id) < 0)
+        TEST_ERROR;
+    if (H5Tclose(dst_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(src_id);
+        H5Tclose(dst_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -14465,6 +14550,7 @@ main(void)
     nerrors += test_opaque();
     nerrors += test_set_order();
     nerrors += test_array_cmpd_vl();
+    nerrors += test_array_conv_register();
     nerrors += test_set_size_invalid();
 
     nerrors += test__Float16();
