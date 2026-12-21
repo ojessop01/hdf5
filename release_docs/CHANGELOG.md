@@ -129,6 +129,14 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed data corruption in the scale-offset filter with large floating-point values
+
+   When all of the values in a chunk were so large that multiplying them by the decimal
+   scale factor overflowed, such as values of 1e38 in single precision with a scale factor
+   of 3, the scale-offset filter did not detect the overflow and the data could not be
+   read back. These chunks are now stored without loss of precision, like other chunks
+   whose range is too large.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
