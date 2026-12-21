@@ -967,13 +967,12 @@ H5Z__filter_nbit(unsigned flags, size_t cd_nelmts, const unsigned cd_values[], s
     /* check arguments
      * cd_values[0] stores actual number of parameters in cd_values[]
      *
-     * The filter header always occupies cd_values[0..4] (number of
-     * parameters, no-compression flag, number of elements, datatype class
-     * and datatype size), all of which are read unconditionally below.
-     * Reject a NULL array or one shorter than that to avoid a bad
-     * dereference.
+     * The filter header occupies cd_values[0..4] (number of parameters,
+     * no-compression flag, number of elements, datatype class and datatype
+     * size).  The datatype isn't stored if the no-compression flag is set, so
+     * only the first two are required here.
      */
-    if (cd_values == NULL || cd_nelmts < 5)
+    if (cd_values == NULL || cd_nelmts < 2)
         HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, 0, "invalid nbit parameters");
 
     if (cd_nelmts != cd_values[0])
@@ -984,6 +983,10 @@ H5Z__filter_nbit(unsigned flags, size_t cd_nelmts, const unsigned cd_values[], s
      */
     if (cd_values[1])
         HGOTO_DONE(nbytes);
+
+    /* The rest of the header is read below */
+    if (cd_nelmts < 5)
+        HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, 0, "invalid nbit parameters");
 
     /* copy a filter parameter to d_nelmts */
     d_nelmts = cd_values[2];

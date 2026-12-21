@@ -142,6 +142,13 @@ Fixes GitHub issue #6893.
 
    Addresses GitHub issue #4987.
 
+### Fixed reading and writing datasets where the n-bit filter does nothing
+
+   Datasets that use the n-bit filter with a datatype that it does not compress, such as
+   strings, bitfields and enumerations, could no longer be read, and writing them failed
+   if the filter was mandatory. This affected files written by any version of the library,
+   and was caused by a check for corrupted filter parameters that was added in HDF5 2.3.0.
+
 ### Fixed an uninitialized pointer read in H5Pget_fapl_ros3_token()
 
 `H5Pget_fapl_ros3_token()` declared its source pointer without an initializer
