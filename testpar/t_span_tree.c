@@ -110,6 +110,104 @@ coll_irregular_cont_read(void *params)
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    coll_point_offset
+ *
+ * Purpose:    Test a collective read with a point selection that has an offset
+ *
+ * Return:    void
+ *
+ *-------------------------------------------------------------------------
+ */
+void
+coll_point_offset(void *params)
+{
+    int         mpi_size, mpi_rank;
+    const char *filename;
+    hid_t       fapl_id, dxpl_id, fid, sid, mem_sid, did; /* IDs */
+    hsize_t     dims[2]    = {4, 8};                      /* Dataset dimensions */
+    hsize_t     npoints[1] = {3};                         /* Number of elements to read */
+    hssize_t    offset[2];                                /* Offset of the selection */
+    int         wdata[4][8];
+    int         rdata[3];
+    int         expected[3];
+    herr_t      ret;
+
+    MPI_Comm_size(MPI_COMM_WORLD, &mpi_size);
+    MPI_Comm_rank(MPI_COMM_WORLD, &mpi_rank);
+
+    /* Obtain file name */
+    filename = ((const H5Ptest_param_t *)params)->name;
+
+    /* Make sure the connector supports the API functions being tested */
+    if (!(vol_cap_flags_g & H5VL_CAP_FLAG_FILE_BASIC) || !(vol_cap_flags_g & H5VL_CAP_FLAG_DATASET_BASIC) ||
+        !(vol_cap_flags_g & H5VL_CAP_FLAG_DATASET_MORE)) {
+        if (MAINPROCESS) {
+            puts("SKIPPED");
+            printf("    API functions for basic file dataset, or dataset more aren't supported with this "
+                   "connector\n");
+            fflush(stdout);
+        }
+
+        return;
+    }
+
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 8; j++)
+            wdata[i][j] = 10 * i + j;
+
+    /* Create a dataset */
+    fapl_id = create_faccess_plist(MPI_COMM_WORLD, MPI_INFO_NULL, facc_type);
+    VRFY((fapl_id >= 0), "create_faccess_plist succeeded");
+    fid = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl_id);
+    VRFY((fid >= 0), "H5Fcreate succeeded");
+    sid = H5Screate_simple(2, dims, NULL);
+    VRFY((sid >= 0), "H5Screate_simple succeeded");
+    did = H5Dcreate2(fid, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    VRFY((did >= 0), "H5Dcreate2 succeeded");
+    dxpl_id = H5Pcreate(H5P_DATASET_XFER);
+    VRFY((dxpl_id >= 0), "H5Pcreate succeeded");
+    ret = H5Pset_dxpl_mpio(dxpl_id, H5FD_MPIO_COLLECTIVE);
+    VRFY((ret >= 0), "H5Pset_dxpl_mpio succeeded");
+    ret = H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, dxpl_id, wdata);
+    VRFY((ret >= 0), "H5Dwrite succeeded");
+
+    /* Select points, and move them by an offset that isn't the same on all ranks */
+    {
+        hsize_t coords[3][2] = {{0, 0}, {0, 2}, {1, 1}};
+
+        ret = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)3, (const hsize_t *)coords);
+        VRFY((ret >= 0), "H5Sselect_elements succeeded");
+    }
+    offset[0] = 1 + mpi_rank % 2;
+    offset[1] = 3;
+    ret       = H5Soffset_simple(sid, offset);
+    VRFY((ret >= 0), "H5Soffset_simple succeeded");
+    expected[0] = wdata[offset[0]][3];
+    expected[1] = wdata[offset[0]][5];
+    expected[2] = wdata[offset[0] + 1][4];
+
+    mem_sid = H5Screate_simple(1, npoints, NULL);
+    VRFY((mem_sid >= 0), "H5Screate_simple succeeded");
+    memset(rdata, 0, sizeof(rdata));
+    ret = H5Dread(did, H5T_NATIVE_INT, mem_sid, sid, dxpl_id, rdata);
+    VRFY((ret >= 0), "H5Dread succeeded");
+    VRFY((memcmp(rdata, expected, sizeof(rdata)) == 0), "correct data was read");
+
+    ret = H5Sclose(mem_sid);
+    VRFY((ret >= 0), "H5Sclose succeeded");
+    ret = H5Sclose(sid);
+    VRFY((ret >= 0), "H5Sclose succeeded");
+    ret = H5Pclose(dxpl_id);
+    VRFY((ret >= 0), "H5Pclose succeeded");
+    ret = H5Dclose(did);
+    VRFY((ret >= 0), "H5Dclose succeeded");
+    ret = H5Fclose(fid);
+    VRFY((ret >= 0), "H5Fclose succeeded");
+    ret = H5Pclose(fapl_id);
+    VRFY((ret >= 0), "H5Pclose succeeded");
+}
+
+/*-------------------------------------------------------------------------
  * Function:    coll_irregular_simple_chunk_write
  *
  * Purpose:    Wrapper to test the collectively irregular hyperslab write in

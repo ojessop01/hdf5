@@ -497,6 +497,8 @@ main(int argc, char **argv)
             "collective irregular contiguous write");
     AddTest("ccontr", coll_irregular_cont_read, NULL, NULL, &test_params, sizeof(test_params),
             "collective irregular contiguous read");
+    AddTest("cpointoff", coll_point_offset, NULL, NULL, &test_params, sizeof(test_params),
+            "collective read of points with offset");
     AddTest("cschunkw", coll_irregular_simple_chunk_write, NULL, NULL, &test_params, sizeof(test_params),
             "collective irregular simple chunk write");
     AddTest("cschunkr", coll_irregular_simple_chunk_read, NULL, NULL, &test_params, sizeof(test_params),

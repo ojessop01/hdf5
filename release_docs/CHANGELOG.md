@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed collective I/O with point selections that have an offset
+
+   The offset from `H5Soffset_simple()` was ignored for point selections in collective I/O
+   with the MPI-IO driver, so the wrong elements were read or written.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

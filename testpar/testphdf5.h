@@ -245,6 +245,7 @@ void coll_chunk9(void *params);
 void coll_chunk10(void *params);
 void coll_irregular_cont_read(void *params);
 void coll_irregular_cont_write(void *params);
+void coll_point_offset(void *params);
 void coll_irregular_simple_chunk_read(void *params);
 void coll_irregular_simple_chunk_write(void *params);
 void coll_irregular_complex_chunk_read(void *params);
