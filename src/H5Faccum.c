@@ -761,7 +761,7 @@ H5F__accum_write(H5F_shared_t *f_sh, H5FD_mem_t map_type, haddr_t addr, size_t s
                             else {
                                 /* Check for dirty region falling after write */
                                 if (H5_addr_le(addr + size, dirty_start))
-                                    accum->dirty_off = overlap_size;
+                                    accum->dirty_off -= overlap_size;
                                 else { /* Dirty region overlaps w/written region */
                                     accum->dirty_off = 0;
                                     accum->dirty_len -= (size_t)((addr + size) - dirty_start);

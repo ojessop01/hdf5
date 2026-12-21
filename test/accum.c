@@ -50,6 +50,7 @@ unsigned test_accum_adjust(H5F_t *f);
 unsigned test_read_after(H5F_t *f);
 unsigned test_free(H5F_t *f);
 unsigned test_big(H5F_t *f);
+unsigned test_big_write_overlap(H5F_t *f);
 unsigned test_random_write(H5F_t *f);
 unsigned test_swmr_write_big(bool newest_format);
 
@@ -131,6 +132,7 @@ main(void)
     nerrors += test_read_after(f);
     nerrors += test_free(f);
     nerrors += test_big(f);
+    nerrors += test_big_write_overlap(f);
     nerrors += test_random_write(f);
 
     /* Pop API context */
@@ -1884,6 +1886,72 @@ error:
 
     return 1;
 } /* end test_big() */
+
+/*-------------------------------------------------------------------------
+ * Function:    test_big_write_overlap
+ *
+ * Purpose:     Test a large write that overlaps the beginning of the
+ *              accumulator, but not its dirty region.
+ *
+ * Return:      Success: SUCCEED
+ *              Failure: FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+unsigned
+test_big_write_overlap(H5F_t *f)
+{
+    uint8_t *wbuf = NULL; /* Buffer for writing */
+    uint8_t  clean[1024], dirty[256], rbuf[1024];
+
+    TESTING("large metadata write before dirty region");
+
+    if (NULL == (wbuf = (uint8_t *)malloc((size_t)BIG_BUF_SIZE)))
+        TEST_ERROR;
+    memset(wbuf, 1, (size_t)BIG_BUF_SIZE);
+    memset(clean, 2, sizeof(clean));
+    memset(dirty, 3, sizeof(dirty));
+
+    /* Have 1024 bytes in the accumulator, with a dirty region of 256 bytes at offset 512 */
+    if (accum_write(BIG_BUF_SIZE, 1024, clean) < 0)
+        FAIL_STACK_ERROR;
+    if (accum_flush(f) < 0)
+        FAIL_STACK_ERROR;
+    if (accum_write(BIG_BUF_SIZE + 512, 256, dirty) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Overwrite the first 128 bytes */
+    if (accum_write(128, BIG_BUF_SIZE, wbuf) < 0)
+        FAIL_STACK_ERROR;
+
+    /* Read the data from the file */
+    if (accum_reset(f) < 0)
+        FAIL_STACK_ERROR;
+    if (accum_read(BIG_BUF_SIZE, 1024, rbuf) < 0)
+        FAIL_STACK_ERROR;
+    if (memcmp(wbuf, rbuf, (size_t)128) != 0)
+        TEST_ERROR;
+    if (memcmp(clean, rbuf + 128, (size_t)384) != 0)
+        TEST_ERROR;
+    if (memcmp(dirty, rbuf + 512, (size_t)256) != 0)
+        TEST_ERROR;
+    if (memcmp(clean, rbuf + 768, (size_t)256) != 0)
+        TEST_ERROR;
+
+    if (accum_reset(f) < 0)
+        FAIL_STACK_ERROR;
+
+    PASSED();
+
+    free(wbuf);
+
+    return 0;
+
+error:
+    free(wbuf);
+
+    return 1;
+} /* test_big_write_overlap */
 
 /*-------------------------------------------------------------------------
  * Function:    test_random_write

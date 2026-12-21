@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed lost metadata after a large write that overlaps the metadata accumulator
+
+   If a large metadata write overlapped the beginning of the metadata accumulator, the
+   location of the modified data in the accumulator was not updated correctly, and the
+   data was not written to the file.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
