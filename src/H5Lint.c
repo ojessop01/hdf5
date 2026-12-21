@@ -1681,13 +1681,16 @@ H5L__exists_inter_cb(H5G_loc_t H5_ATTR_UNUSED *grp_loc /*in*/, const char H5_ATT
     if (lnk != NULL) {
         /* Check for more components to the path */
         if (udata->sep) {
-            H5G_traverse_t cb_func; /* Callback function for traversal */
-            char          *next;    /* Pointer to next component name */
+            H5G_traverse_t cb_func;                    /* Callback function for traversal */
+            unsigned       target = H5G_TARGET_NORMAL; /* Flags for traversal */
+            char          *next;                       /* Pointer to next component name */
 
             /* Look for another separator */
             next = udata->sep;
-            if (NULL == (udata->sep = strchr(udata->sep, '/')))
+            if (NULL == (udata->sep = strchr(udata->sep, '/'))) {
                 cb_func = H5L__exists_final_cb;
+                target  = H5G_TARGET_SLINK | H5G_TARGET_UDLINK;
+            } /* end if */
             else {
                 /* Chew through adjacent separators, if present */
                 do {
@@ -1696,7 +1699,7 @@ H5L__exists_inter_cb(H5G_loc_t H5_ATTR_UNUSED *grp_loc /*in*/, const char H5_ATT
                 } while ('/' == *udata->sep);
                 cb_func = H5L__exists_inter_cb;
             } /* end else */
-            if (H5G_traverse(obj_loc, next, H5G_TARGET_SLINK | H5G_TARGET_UDLINK, cb_func, udata) < 0)
+            if (H5G_traverse(obj_loc, next, target, cb_func, udata) < 0)
                 HGOTO_ERROR(H5E_LINK, H5E_CANTGET, FAIL, "can't determine if link exists");
         } /* end if */
         else
@@ -1728,11 +1731,12 @@ done:
 herr_t
 H5L_exists_tolerant(const H5G_loc_t *loc, const char *name, bool *exists)
 {
-    H5L_trav_le_t  udata;               /* User data for traversal */
-    H5G_traverse_t cb_func;             /* Callback function for traversal */
-    char          *name_copy = NULL;    /* Duplicate of name */
-    char          *name_trav;           /* Name to traverse */
-    herr_t         ret_value = SUCCEED; /* Return value */
+    H5L_trav_le_t  udata;                         /* User data for traversal */
+    H5G_traverse_t cb_func;                       /* Callback function for traversal */
+    unsigned       target    = H5G_TARGET_NORMAL; /* Flags for traversal */
+    char          *name_copy = NULL;              /* Duplicate of name */
+    char          *name_trav;                     /* Name to traverse */
+    herr_t         ret_value = SUCCEED;           /* Return value */
 
     FUNC_ENTER_NOAPI(FAIL)
 
@@ -1752,8 +1756,10 @@ H5L_exists_tolerant(const H5G_loc_t *loc, const char *name, bool *exists)
     else {
         /* Set up user data & correct callback */
         udata.exists = exists;
-        if (NULL == (udata.sep = strchr(name_trav, '/')))
+        if (NULL == (udata.sep = strchr(name_trav, '/'))) {
             cb_func = H5L__exists_final_cb;
+            target  = H5G_TARGET_SLINK | H5G_TARGET_UDLINK;
+        } /* end if */
         else {
             /* Chew through adjacent separators, if present */
             do {
@@ -1764,7 +1770,7 @@ H5L_exists_tolerant(const H5G_loc_t *loc, const char *name, bool *exists)
         } /* end else */
 
         /* Traverse the group hierarchy to locate the link to check */
-        if (H5G_traverse(loc, name_trav, H5G_TARGET_SLINK | H5G_TARGET_UDLINK, cb_func, &udata) < 0)
+        if (H5G_traverse(loc, name_trav, target, cb_func, &udata) < 0)
             HGOTO_ERROR(H5E_LINK, H5E_CANTGET, FAIL, "can't determine if link exists");
     }
 
