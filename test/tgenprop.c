@@ -2213,6 +2213,55 @@ test_genprop_deprec_list(void)
 } /* end test_genprop_deprec_list() */
 #endif /* H5_NO_DEPRECATED_SYMBOLS */
 
+/* Copy callback for test_genprop_class_copy_data(), counts the calls made with its data */
+static herr_t
+test_genprop_copy_data_cb(hid_t H5_ATTR_UNUSED new_id, hid_t H5_ATTR_UNUSED old_id, void *copy_data)
+{
+    (*(int *)copy_data)++;
+    return SUCCEED;
+}
+
+/****************************************************************
+**
+**  test_genprop_class_copy_data(): Test that each class's copy
+**      callback receives the data registered with that class
+**
+****************************************************************/
+static void
+test_genprop_class_copy_data(void)
+{
+    hid_t  cid1, cid2;  /* Parent and child property class IDs */
+    hid_t  lid1, lid2;  /* Property list IDs */
+    int    ncalls1 = 0; /* Calls made with the parent class's data */
+    int    ncalls2 = 0; /* Calls made with the child class's data */
+    herr_t ret;         /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing Property List Class Copy Callback Data\n"));
+
+    cid1 =
+        H5Pcreate_class(H5P_ROOT, CLASS1_NAME, NULL, NULL, test_genprop_copy_data_cb, &ncalls1, NULL, NULL);
+    CHECK_I(cid1, "H5Pcreate_class");
+    cid2 = H5Pcreate_class(cid1, CLASS2_NAME, NULL, NULL, test_genprop_copy_data_cb, &ncalls2, NULL, NULL);
+    CHECK_I(cid2, "H5Pcreate_class");
+
+    lid1 = H5Pcreate(cid2);
+    CHECK_I(lid1, "H5Pcreate");
+    lid2 = H5Pcopy(lid1);
+    CHECK_I(lid2, "H5Pcopy");
+    VERIFY(ncalls1, 1, "H5Pcopy");
+    VERIFY(ncalls2, 1, "H5Pcopy");
+
+    ret = H5Pclose(lid2);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose(lid1);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose_class(cid2);
+    CHECK_I(ret, "H5Pclose_class");
+    ret = H5Pclose_class(cid1);
+    CHECK_I(ret, "H5Pclose_class");
+} /* end test_genprop_class_copy_data() */
+
 /****************************************************************
 **
 **  test_genprop(): Main generic property testing routine.
@@ -2246,6 +2295,9 @@ test_genprop(void H5_ATTR_UNUSED *params)
     test_genprop_equal();    /* Tests for more H5Pequal verification */
     test_genprop_path();     /* Tests for class path verification */
     test_genprop_refcount(); /* Tests for class reference counting */
+
+    /* Test the data passed to class copy callbacks */
+    test_genprop_class_copy_data();
 
 #ifndef H5_NO_DEPRECATED_SYMBOLS
     test_genprop_deprec_class(); /* Tests for deprecated routines */

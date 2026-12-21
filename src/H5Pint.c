@@ -1123,8 +1123,7 @@ H5P_copy_plist(const H5P_genplist_t *old_plist, bool app_ref)
             /* Prepare & restore library for user callback */
             H5_BEFORE_USER_CB(H5I_INVALID_HID)
                 {
-                    status =
-                        (tclass->copy_func)(new_plist_id, old_plist->plist_id, old_plist->pclass->copy_data);
+                    status = (tclass->copy_func)(new_plist_id, old_plist->plist_id, tclass->copy_data);
                 }
             H5_AFTER_USER_CB(H5I_INVALID_HID)
             if (status < 0) {
