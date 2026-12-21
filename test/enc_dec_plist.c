@@ -349,6 +349,69 @@ error:
     return (-1);
 } /* end test_encode_decode_page_buf_size() */
 
+/* Test that the encoded size reported for a chunk dimension >= 2^32 matches what is written */
+static int
+test_encode_decode_large_chunk(void)
+{
+    hid_t               dcpl     = H5I_INVALID_HID;          /* Original property list */
+    hid_t               dec_dcpl = H5I_INVALID_HID;          /* Decoded property list */
+    hid_t               fapl     = H5I_INVALID_HID;          /* File access property list */
+    hsize_t             chunk    = (hsize_t)1 << 32;         /* Chunk dimension */
+    unsigned char      *buf      = NULL;                     /* Encoding buffer */
+    size_t              buf_size = 0;                        /* Size of encoding buffer */
+    const unsigned char guard[4] = {0xa5, 0xa5, 0xa5, 0xa5}; /* Bytes placed after the buffer */
+
+    TESTING("encoding/decoding of a chunk dimension larger than 32 bits");
+
+    if ((dcpl = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(dcpl, 1, &chunk) < 0)
+        TEST_ERROR;
+
+    /* Encoding these dimensions requires the version 2.0 format */
+    if ((fapl = H5Pcreate(H5P_FILE_ACCESS)) < 0)
+        TEST_ERROR;
+    if (H5Pset_libver_bounds(fapl, H5F_LIBVER_V200, H5F_LIBVER_LATEST) < 0)
+        TEST_ERROR;
+
+    if (H5Pencode2(dcpl, NULL, &buf_size, fapl) < 0)
+        TEST_ERROR;
+    if (NULL == (buf = (unsigned char *)malloc(buf_size + sizeof(guard))))
+        TEST_ERROR;
+    memcpy(buf + buf_size, guard, sizeof(guard));
+    if (H5Pencode2(dcpl, buf, &buf_size, fapl) < 0)
+        TEST_ERROR;
+    if (memcmp(buf + buf_size, guard, sizeof(guard)) != 0)
+        FAIL_PUTS_ERROR("H5Pencode2() wrote past the size it reported\n");
+
+    if ((dec_dcpl = H5Pdecode(buf)) < 0)
+        TEST_ERROR;
+    if (H5Pequal(dcpl, dec_dcpl) != true)
+        FAIL_PUTS_ERROR("decoded property list differs from the original\n");
+
+    if (H5Pclose(dec_dcpl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(fapl) < 0)
+        TEST_ERROR;
+    if (H5Pclose(dcpl) < 0)
+        TEST_ERROR;
+    free(buf);
+
+    PASSED();
+    return 0;
+
+error:
+    free(buf);
+    H5E_BEGIN_TRY
+    {
+        H5Pclose(dec_dcpl);
+        H5Pclose(fapl);
+        H5Pclose(dcpl);
+    }
+    H5E_END_TRY
+    return -1;
+} /* end test_encode_decode_large_chunk() */
+
 int
 main(void)
 {
@@ -411,6 +474,9 @@ main(void)
 
     H5AC_cache_image_config_t my_cache_image_config = {H5AC__CURR_CACHE_IMAGE_CONFIG_VERSION, true, false,
                                                        -1};
+
+    if (test_encode_decode_large_chunk() < 0)
+        goto error;
 
     /* Loop through all the combinations of low/high version bounds */
     for (low = H5F_LIBVER_EARLIEST; low < H5F_LIBVER_NBOUNDS; low++) {
