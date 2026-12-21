@@ -4125,11 +4125,19 @@ H5F__format_convert(H5F_t *f)
         if (H5MF_try_close(f) < 0)
             HGOTO_ERROR(H5E_FILE, H5E_CANTRELEASE, FAIL, "unable to free free-space address");
 
+        /* Close the page buffer, which needs paged aggregation */
+        if (H5PB_dest(f->shared) < 0)
+            HGOTO_ERROR(H5E_FILE, H5E_CANTRELEASE, FAIL, "unable to close page buffer");
+
         /* Set non-persistent freespace manager */
         f->shared->fs_strategy  = H5F_FILE_SPACE_STRATEGY_DEF;
         f->shared->fs_persist   = H5F_FREE_SPACE_PERSIST_DEF;
         f->shared->fs_threshold = H5F_FREE_SPACE_THRESHOLD_DEF;
         f->shared->fs_page_size = H5F_FILE_SPACE_PAGE_SIZE_DEF;
+
+        /* Tell the driver that paged aggregation isn't used anymore */
+        if (H5F__set_paged_aggr(f, (bool)H5F_PAGED_AGGR(f)) < 0)
+            HGOTO_ERROR(H5E_FILE, H5E_CANTSET, FAIL, "failed to set paged_aggr status for file driver");
 
         /* Indicate that the superblock should be marked dirty */
         mark_dirty = true;
