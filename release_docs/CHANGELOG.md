@@ -102,6 +102,10 @@ Fixes GitHub issues #6993 and #6994
 
    Addresses 16 advisories
    
+### Fixed a buffer overflow in `H5Eappend_stack()`
+
+   Appending to an error stack that is already full wrote past the end of the stack.
+
 ### Fixed virtual dataset I/O when a mapping selects elements outside its source dataset
 
 A virtual dataset mapping can select elements outside the extent of its source
