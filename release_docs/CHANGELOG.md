@@ -91,6 +91,12 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed `H5Sget_select_elem_pointlist()` returning the wrong points after prepending
+
+   After adding points with `H5S_SELECT_PREPEND`, `H5Sget_select_elem_pointlist()` could
+   return points from the wrong position if it had been called on the same dataspace
+   before. It now returns the points in the order of the updated selection.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

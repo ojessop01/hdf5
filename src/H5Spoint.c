@@ -627,6 +627,10 @@ H5S__point_add(H5S_t *space, H5S_seloper_t op, size_t num_elem, const hsize_t *c
         /* Change the tail pointer if tail has not been set */
         if (NULL == space->select.sel_info.pnt_lst->tail)
             space->select.sel_info.pnt_lst->tail = curr;
+
+        /* Reset the cached iteration position, as the points after it have moved */
+        space->select.sel_info.pnt_lst->last_idx     = 0;
+        space->select.sel_info.pnt_lst->last_idx_pnt = NULL;
     }                             /* end if */
     else {                        /* op==H5S_SELECT_APPEND */
         H5S_pnt_node_t *tmp_node; /* Temporary point selection node */
