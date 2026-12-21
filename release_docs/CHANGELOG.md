@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed missing elements in `H5Sselect_project_intersection()` with a point selection
+
+   The bounds of the hyperslab that the library builds from a point selection could be too
+   small if a point had a lower coordinate than the ones before it in any but the first
+   dimension. `H5Sselect_project_intersection()` could then leave out elements.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
