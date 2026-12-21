@@ -10834,6 +10834,64 @@ run_fp_int_conv(const char *name)
 }
 
 /*-------------------------------------------------------------------------
+ * Function:    test_fp_int_prec
+ *
+ * Purpose:     Tests conversions from float to integers that are slightly
+ *              larger than the size of a float.
+ *
+ * Return:      Success:        0
+ *
+ *              Failure:        1
+ *-------------------------------------------------------------------------
+ */
+static int
+test_fp_int_prec(void)
+{
+    uint64_t dst;
+    float    src;
+    hid_t    dst_id = H5I_INVALID_HID;
+
+    TESTING("float -> integer conversions with unusual precision");
+
+    if ((dst_id = H5Tcopy(H5T_NATIVE_UINT64)) < 0)
+        TEST_ERROR;
+
+    for (size_t prec = 33; prec < 64; prec++) {
+        if (H5Tset_precision(dst_id, prec) < 0)
+            TEST_ERROR;
+
+        /* Convert the largest power of 2 that fits in the integer type */
+        src = ldexpf(1.0F, (int)prec - 1);
+        dst = 0;
+        memcpy(&dst, &src, sizeof(src));
+        if (H5Tconvert(H5T_NATIVE_FLOAT, dst_id, 1, &dst, NULL, H5P_DEFAULT) < 0)
+            TEST_ERROR;
+
+        if (dst != (uint64_t)1 << (prec - 1)) {
+            H5_FAILED();
+            printf("    %g was converted to %" PRIu64 " with a precision of %zu bits\n", (double)src, dst,
+                   prec);
+            goto error;
+        }
+    }
+
+    if (H5Tclose(dst_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Tclose(dst_id);
+    }
+    H5E_END_TRY
+
+    return 1;
+}
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Test the data type(integer and floating-point number).
@@ -10897,6 +10955,9 @@ main(void)
 
     /* Test a few special values for hardware float-integer conversions */
     nerrors += (unsigned long)test_particular_fp_integer();
+
+    /* Test float-integer conversions with unusual precision */
+    nerrors += (unsigned long)test_fp_int_prec();
 
     /*----------------------------------------------------------------------
      * Software tests

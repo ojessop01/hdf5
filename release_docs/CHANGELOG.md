@@ -129,6 +129,12 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed a heap buffer overflow when converting floats to integers with unusual precision
+
+   Converting to an integer type whose precision, set with `H5Tset_precision()`, needed a
+   part of a byte more than the size of the floating-point type, such as 36 bits for a
+   4-byte float, wrote past the end of a buffer and gave wrong values.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and

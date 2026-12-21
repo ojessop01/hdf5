@@ -868,7 +868,7 @@ H5T__conv_f_i_loop(const H5T_t *src_p, const H5T_t *dst_p, const H5T_conv_ctx_t 
     /* Allocate enough space for the buffer holding temporary converted value */
     src_base_size =
         (H5T_FLOAT == src_p->shared->type) ? src_p->shared->size : src_p->shared->parent->shared->size;
-    if (dst_atomic.prec / 8 > src_base_size)
+    if ((dst_atomic.prec + 7) / 8 > src_base_size)
         int_buf_size = (dst_atomic.prec + 7) / 8;
     else
         int_buf_size = src_base_size;
