@@ -111,6 +111,7 @@ static void test_subfiling_write_many_read_one(void);
 static void test_subfiling_write_many_read_few(void);
 static void test_subfiling_vector_io_extension(void);
 static void test_subfiling_h5fuse(void);
+static void test_single_stripe_io(void);
 
 static test_func tests[] = {
     test_create_and_close,
@@ -126,6 +127,7 @@ static test_func tests[] = {
     test_subfiling_vector_io_extension,
     test_subfiling_h5fuse,
     test_subfiling_file_mapping_api,
+    test_single_stripe_io,
 };
 
 /* ---------------------------------------------------------------------------
@@ -3661,6 +3663,87 @@ parse_subfiling_env_vars(void)
         }
     }
 }
+
+/*
+ * Test I/O of exactly one stripe
+ */
+#define SUBF_FILENAME "test_subfiling_single_stripe.h5"
+static void
+test_single_stripe_io(void)
+{
+    H5FD_subfiling_params_t cfg;
+    const int64_t           stripe_size = 4096;
+    char                   *buf         = NULL;
+    hid_t                   fapl_id     = H5I_INVALID_HID;
+    H5FD_t                 *file_ptr    = NULL;
+
+    curr_nerrors = nerrors;
+
+    if (MAINPROCESS)
+        TESTING_2("I/O of a single stripe");
+
+    /*
+     * Don't run this test if subfiling configuration
+     * environment variables have been set since we
+     * want to use fixed configurations for testing.
+     */
+    if (getenv(H5FD_SUBFILING_STRIPE_SIZE) || getenv(H5FD_SUBFILING_IOC_PER_NODE)) {
+        if (MAINPROCESS)
+            SKIPPED();
+        return;
+    }
+
+    /* I/O only needs to be done from a single rank */
+    if (MAINPROCESS) {
+        buf = malloc((size_t)(3 * stripe_size));
+        VRFY(buf, "malloc succeeded");
+
+        cfg.ioc_selection = SELECT_IOC_ONE_PER_NODE;
+        cfg.stripe_size   = stripe_size;
+        cfg.stripe_count  = 2;
+        fapl_id           = create_subfiling_ioc_fapl(MPI_COMM_SELF, MPI_INFO_NULL, true, &cfg,
+                                                      H5FD_IOC_DEFAULT_THREAD_POOL_SIZE);
+        VRFY((fapl_id >= 0), "FAPL creation succeeded");
+
+        file_ptr =
+            H5FDopen(SUBF_FILENAME, H5F_ACC_RDWR | H5F_ACC_CREAT | H5F_ACC_TRUNC, fapl_id, HADDR_UNDEF);
+        VRFY(file_ptr, "H5FDopen succeeded");
+        VRFY((H5FDset_eoa(file_ptr, H5FD_MEM_DRAW, (haddr_t)(3 * stripe_size)) >= 0),
+             "H5FDset_eoa succeeded");
+
+        /* Write and read one stripe at a time */
+        for (int i = 0; i < 3; i++) {
+            haddr_t addr = (haddr_t)(i * stripe_size);
+
+            memset(buf, i + 1, (size_t)stripe_size);
+            VRFY((H5FDwrite(file_ptr, H5FD_MEM_DRAW, H5P_DEFAULT, addr, (size_t)stripe_size, buf) >= 0),
+                 "H5FDwrite succeeded");
+            memset(buf, 0, (size_t)stripe_size);
+            VRFY((H5FDread(file_ptr, H5FD_MEM_DRAW, H5P_DEFAULT, addr, (size_t)stripe_size, buf) >= 0),
+                 "H5FDread succeeded");
+            for (int64_t j = 0; j < stripe_size; j++)
+                if (buf[j] != i + 1) {
+                    nerrors++;
+                    break;
+                }
+        }
+
+        VRFY((H5FDclose(file_ptr) >= 0), "H5FDclose succeeded");
+        H5E_BEGIN_TRY
+        {
+            H5Fdelete(SUBF_FILENAME, fapl_id);
+        }
+        H5E_END_TRY
+        VRFY((H5Pclose(fapl_id) >= 0), "FAPL close succeeded");
+        free(buf);
+    }
+
+    mpi_code_g = MPI_Barrier(comm_g);
+    VRFY((mpi_code_g == MPI_SUCCESS), "MPI_Barrier succeeded");
+
+    CHECK_PASSED();
+}
+#undef SUBF_FILENAME
 
 int
 main(int argc, char **argv)
