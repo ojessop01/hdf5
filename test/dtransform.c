@@ -981,6 +981,22 @@ test_set(void)
     TESTING("H5Pset_data_transform (set with invalid transform 8)");
     INVALID_SET_TEST("(9/5)*x + x^2");
 
+    /* An invalid transform should leave the one that was already set in place */
+    TESTING("H5Pset_data_transform (previous transform kept after an invalid one)");
+    if (H5Pset_data_transform(dxpl_id, "x+5") < 0)
+        TEST_ERROR;
+    if (H5Pset_data_transform(dxpl_id, "x+") >= 0)
+        TEST_ERROR;
+    if (NULL == (ptrgetTest = (char *)calloc(1, 16)))
+        TEST_ERROR;
+    if (H5Pget_data_transform(dxpl_id, ptrgetTest, 16) < 0)
+        TEST_ERROR;
+    if (strcmp(ptrgetTest, "x+5") != 0)
+        TEST_ERROR;
+    free(ptrgetTest);
+    ptrgetTest = NULL;
+    PASSED();
+
     H5Eset_auto2(H5E_DEFAULT, func, NULL);
 
     if (H5Pclose(dxpl_id) < 0)
