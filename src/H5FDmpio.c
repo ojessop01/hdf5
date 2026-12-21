@@ -2425,6 +2425,14 @@ H5FD__mpio_read_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t cou
                 /* Read is past the max address, fill in zeroes */
                 memset((char *)bufs[i], 0, size);
             }
+
+            /* Reset the datatype for the next element, if this one was large */
+            if (buf_type_created) {
+                if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&buf_type)))
+                    HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                buf_type         = MPI_BYTE;
+                buf_type_created = false;
+            }
         }
     }
 
@@ -2719,6 +2727,14 @@ H5FD__mpio_write_vector(H5FD_t *_file, hid_t H5_ATTR_UNUSED dxpl_id, uint32_t co
             /* Check if this is the highest address written to so far */
             if (addrs[i] + size > max_addr)
                 max_addr = addrs[i] + size;
+
+            /* Reset the datatype for the next element, if this one was large */
+            if (buf_type_created) {
+                if (MPI_SUCCESS != (mpi_code = MPI_Type_free(&buf_type)))
+                    HMPI_GOTO_ERROR(FAIL, "MPI_Type_free failed", mpi_code)
+                buf_type         = MPI_BYTE;
+                buf_type_created = false;
+            }
         }
     }
 
