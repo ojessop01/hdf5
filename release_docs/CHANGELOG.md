@@ -129,6 +129,12 @@ on a scalar or 3-D source dataset.
 
 Fixes GitHub issue #6893.
 
+### Fixed creating and renaming attributes with very long names
+
+   Attribute names with 65535 or more characters are not supported by the file format, but
+   were accepted if the attribute was not stored in the object header. The attribute could
+   then not be read. `H5Acreate2()` and `H5Arename()` now return an error.
+
 ### Fixed thread-enabled builds on platforms without pthread cancellation support
 
    CMake now checks whether the pthread cancellation APIs can be compiled and
