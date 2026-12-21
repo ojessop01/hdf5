@@ -1258,6 +1258,17 @@ test_path_api_calls(void)
 
     PASSED();
 
+    TESTING("    get (buffer size of zero)");
+
+    /* Nothing should be written before the buffer */
+    strcpy(path, "abc");
+    if (H5PLget(0, path + 2, 0) <= 0)
+        TEST_ERROR;
+    if (strcmp(path, "abc") != 0)
+        TEST_ERROR;
+
+    PASSED();
+
     /****************/
     /* H5PLremove() */
     /****************/

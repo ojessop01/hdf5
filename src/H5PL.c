@@ -349,8 +349,8 @@ H5PLget(unsigned int idx, char *path_buf, size_t buf_size)
         HGOTO_ERROR(H5E_PLUGIN, H5E_BADVALUE, (-1), "no path stored at that index");
     path_len = strlen(path);
 
-    /* If the path buffer is not NULL, copy the path to the buffer */
-    if (path_buf) {
+    /* If the path buffer is not NULL and has space, copy the path to the buffer */
+    if (path_buf && buf_size > 0) {
         strncpy(path_buf, path, buf_size);
         if ((size_t)path_len >= buf_size)
             path_buf[buf_size - 1] = '\0';
