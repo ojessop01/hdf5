@@ -1743,7 +1743,14 @@ H5Sset_extent_none(hid_t space_id)
     if (H5S__extent_release(&space->extent) < 0)
         HGOTO_ERROR(H5E_RESOURCE, H5E_CANTDELETE, FAIL, "can't release previous dataspace");
 
-    space->extent.type = H5S_NULL;
+    /* Version 1 can't encode null dataspaces */
+    space->extent.type    = H5S_NULL;
+    space->extent.version = H5O_SDSPACE_VERSION_2;
+
+    /* If the selection is 'all', update the number of elements selected */
+    if (H5S_GET_SELECT_TYPE(space) == H5S_SEL_ALL)
+        if (H5S_select_all(space, false) < 0)
+            HGOTO_ERROR(H5E_DATASPACE, H5E_CANTDELETE, FAIL, "can't change selection");
 
 done:
     FUNC_LEAVE_API(ret_value)
