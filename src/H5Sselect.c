@@ -1016,7 +1016,9 @@ H5Sselect_adjust(hid_t space_id, const hssize_t *offset)
     if (H5S_SELECT_BOUNDS(space, low_bounds, high_bounds) < 0)
         HGOTO_ERROR(H5E_DATASPACE, H5E_CANTGET, FAIL, "can't get selection bounds");
     for (u = 0; u < space->extent.rank; u++)
-        if (offset[u] > (hssize_t)low_bounds[u])
+        /* The bounds include the selection offset, but the coordinates that are adjusted don't */
+        if (offset[u] > (hssize_t)low_bounds[u] ||
+            offset[u] > (hssize_t)low_bounds[u] - space->select.offset[u])
             HGOTO_ERROR(H5E_ARGS, H5E_BADVALUE, FAIL, "adjustment would move selection below zero offset");
 
     if (H5S_select_adjust_s(space, offset) < 0)
