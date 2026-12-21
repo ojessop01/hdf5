@@ -83,6 +83,11 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed missing errors in `H5VLcmp_connector_info()`
+
+   `H5VLcmp_connector_info()` succeeded without setting the result if the comparison
+   callback of the VOL connector failed.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened

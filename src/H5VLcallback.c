@@ -561,7 +561,8 @@ H5VLcmp_connector_info(int *cmp, hid_t connector_id, const void *info1, const vo
 
     /* Compare the two VOL connector info objects */
     if (cmp)
-        H5VL_cmp_connector_info(connector, cmp, info1, info2);
+        if (H5VL_cmp_connector_info(connector, cmp, info1, info2) < 0)
+            HGOTO_ERROR(H5E_VOL, H5E_CANTCOMPARE, FAIL, "can't compare VOL connector info");
 
 done:
     FUNC_LEAVE_API(ret_value)

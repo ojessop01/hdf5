@@ -2566,6 +2566,61 @@ error:
     return FAIL;
 } /* end test_query_optional() */
 
+/* Info comparison callback that fails */
+static herr_t
+fail_info_cmp(int H5_ATTR_UNUSED *cmp_value, const void H5_ATTR_UNUSED *info1,
+              const void H5_ATTR_UNUSED *info2)
+{
+    return FAIL;
+}
+
+/*-------------------------------------------------------------------------
+ * Function:    test_cmp_info_error()
+ *
+ * Purpose:     Tests H5VLcmp_connector_info() if the connector returns an error
+ *
+ * Return:      SUCCEED/FAIL
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_cmp_info_error(void)
+{
+    H5VL_class_t vol_class;
+    hid_t        vol_id    = H5I_INVALID_HID;
+    int          info1     = 1;
+    int          info2     = 2;
+    int          cmp_value = 0;
+    herr_t       ret;
+
+    TESTING("error when comparing VOL info");
+
+    memcpy(&vol_class, &fake_vol_g, sizeof(vol_class));
+    vol_class.info_cls.cmp = fail_info_cmp;
+    if ((vol_id = H5VLregister_connector(&vol_class, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    H5E_BEGIN_TRY
+    {
+        ret = H5VLcmp_connector_info(&cmp_value, vol_id, &info1, &info2);
+    }
+    H5E_END_TRY
+    if (ret >= 0)
+        TEST_ERROR;
+    if (H5VLunregister_connector(vol_id) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5VLunregister_connector(vol_id);
+    }
+    H5E_END_TRY
+    return FAIL;
+} /* end test_cmp_info_error() */
+
 /*-------------------------------------------------------------------------
  * Function:    main
  *
@@ -2604,6 +2659,7 @@ main(void)
     nerrors += test_wrap_register() < 0 ? 1 : 0;
     nerrors += test_info_to_str() < 0 ? 1 : 0;
     nerrors += test_query_optional() < 0 ? 1 : 0;
+    nerrors += test_cmp_info_error() < 0 ? 1 : 0;
 
     if (nerrors) {
         printf("***** %d Virtual Object Layer TEST%s FAILED! *****\n", nerrors, nerrors > 1 ? "S" : "");
