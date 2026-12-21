@@ -2213,6 +2213,77 @@ test_genprop_deprec_list(void)
 } /* end test_genprop_deprec_list() */
 #endif /* H5_NO_DEPRECATED_SYMBOLS */
 
+/* Callback for test_genprop_class_empty_parent(), counts the calls made for a property */
+static int empty_parent_ncalls_g;
+
+static herr_t
+test_genprop_empty_parent_cb(const char H5_ATTR_UNUSED *name, size_t H5_ATTR_UNUSED size,
+                             void H5_ATTR_UNUSED *value)
+{
+    empty_parent_ncalls_g++;
+    return SUCCEED;
+}
+
+/****************************************************************
+**
+**  test_genprop_class_empty_parent(): Test overriding a property
+**      from a class whose child class has no properties
+**
+****************************************************************/
+static void
+test_genprop_class_empty_parent(void)
+{
+    hid_t  cid1, cid2, cid3; /* Property class IDs, each derived from the one before */
+    hid_t  lid1, lid2;       /* Property list IDs */
+    size_t nprops;           /* Number of properties */
+    herr_t ret;              /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing Property Lists with an Empty Parent Class\n"));
+
+    cid1 = H5Pcreate_class(H5P_ROOT, CLASS1_NAME, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK_I(cid1, "H5Pcreate_class");
+    ret = H5Pregister2(cid1, PROP1_NAME, PROP1_SIZE, PROP1_DEF_VALUE, NULL, NULL, NULL, NULL,
+                       test_genprop_empty_parent_cb, NULL, test_genprop_empty_parent_cb);
+    CHECK_I(ret, "H5Pregister2");
+    cid2 = H5Pcreate_class(cid1, CLASS2_NAME, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK_I(cid2, "H5Pcreate_class");
+
+    /* Override the property in the last class */
+    cid3 = H5Pcreate_class(cid2, "Class 3", NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK_I(cid3, "H5Pcreate_class");
+    ret = H5Pregister2(cid3, PROP1_NAME, PROP1_SIZE, PROP1_DEF_VALUE, NULL, NULL, NULL, NULL,
+                       test_genprop_empty_parent_cb, NULL, test_genprop_empty_parent_cb);
+    CHECK_I(ret, "H5Pregister2");
+
+    lid1 = H5Pcreate(cid3);
+    CHECK_I(lid1, "H5Pcreate");
+
+    /* Copying the list should call one copy callback */
+    empty_parent_ncalls_g = 0;
+    lid2                  = H5Pcopy(lid1);
+    CHECK_I(lid2, "H5Pcopy");
+    VERIFY(empty_parent_ncalls_g, 1, "H5Pcopy");
+    ret = H5Pget_nprops(lid2, &nprops);
+    CHECK_I(ret, "H5Pget_nprops");
+    VERIFY(nprops, 1, "H5Pget_nprops");
+
+    /* Closing the list should call one close callback */
+    empty_parent_ncalls_g = 0;
+    ret                   = H5Pclose(lid1);
+    CHECK_I(ret, "H5Pclose");
+    VERIFY(empty_parent_ncalls_g, 1, "H5Pclose");
+
+    ret = H5Pclose(lid2);
+    CHECK_I(ret, "H5Pclose");
+    ret = H5Pclose_class(cid3);
+    CHECK_I(ret, "H5Pclose_class");
+    ret = H5Pclose_class(cid2);
+    CHECK_I(ret, "H5Pclose_class");
+    ret = H5Pclose_class(cid1);
+    CHECK_I(ret, "H5Pclose_class");
+} /* end test_genprop_class_empty_parent() */
+
 /****************************************************************
 **
 **  test_genprop(): Main generic property testing routine.
@@ -2246,6 +2317,9 @@ test_genprop(void H5_ATTR_UNUSED *params)
     test_genprop_equal();    /* Tests for more H5Pequal verification */
     test_genprop_path();     /* Tests for class path verification */
     test_genprop_refcount(); /* Tests for class reference counting */
+
+    /* Test overriding a property across an empty class */
+    test_genprop_class_empty_parent();
 
 #ifndef H5_NO_DEPRECATED_SYMBOLS
     test_genprop_deprec_class(); /* Tests for deprecated routines */

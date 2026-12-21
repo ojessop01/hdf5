@@ -1060,8 +1060,10 @@ H5P_copy_plist(const H5P_genplist_t *old_plist, bool app_ref)
      * Check for copying class properties (up through list of parent classes also),
      * initialize each with default value & make property 'copy' callback.
      */
-    tclass           = old_plist->pclass;
-    has_parent_class = (bool)(tclass != NULL && tclass->parent != NULL && tclass->parent->nprops > 0);
+    has_parent_class = false;
+    for (tclass = old_plist->pclass->parent; tclass != NULL && !has_parent_class; tclass = tclass->parent)
+        has_parent_class = (tclass->nprops > 0);
+    tclass = old_plist->pclass;
     while (tclass != NULL) {
         if (tclass->nprops > 0) {
             /* Walk through the properties in the old class */
@@ -5362,8 +5364,10 @@ H5P_close(H5P_genplist_t *plist)
      * Check if we should remove class properties (up through list of parent classes also),
      * initialize each with default value & make property 'remove' callback.
      */
-    tclass           = plist->pclass;
-    has_parent_class = (bool)(tclass != NULL && tclass->parent != NULL && tclass->parent->nprops > 0);
+    has_parent_class = false;
+    for (tclass = plist->pclass->parent; tclass != NULL && !has_parent_class; tclass = tclass->parent)
+        has_parent_class = (tclass->nprops > 0);
+    tclass = plist->pclass;
     while (tclass != NULL) {
         if (tclass->nprops > 0) {
             /* Walk through the properties in the class */
