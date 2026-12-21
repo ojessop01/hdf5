@@ -16192,6 +16192,65 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_sel_iter_unlim(): Test that selection iterators can't be
+**      used with unlimited selections.
+**
+****************************************************************/
+static void
+test_sel_iter_unlim(void)
+{
+    hid_t   sid1, sid2;                   /* Dataspace IDs */
+    hid_t   iter_id;                      /* Selection iterator ID */
+    hsize_t dims[1]    = {10};            /* Dataspace dimensions */
+    hsize_t maxdims[1] = {H5S_UNLIMITED}; /* Dataspace maximum dimensions */
+    hsize_t start[1]   = {0};             /* Hyperslab start */
+    hsize_t count[1]   = {H5S_UNLIMITED}; /* Hyperslab count */
+    hsize_t off[1];                       /* Sequence offsets */
+    size_t  len[1];                       /* Sequence lengths */
+    size_t  nseq, nelmts;                 /* Number of sequences and elements */
+    herr_t  ret;                          /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing selection iterators with unlimited selections\n"));
+
+    sid1 = H5Screate_simple(1, dims, NULL);
+    CHECK(sid1, H5I_INVALID_HID, "H5Screate_simple");
+    sid2 = H5Screate_simple(1, dims, maxdims);
+    CHECK(sid2, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(sid2, H5S_SELECT_SET, start, NULL, count, NULL);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+
+    H5E_BEGIN_TRY
+    {
+        iter_id = H5Ssel_iter_create(sid2, (size_t)1, 0);
+    }
+    H5E_END_TRY
+    VERIFY(iter_id, H5I_INVALID_HID, "H5Ssel_iter_create");
+
+    /* A failed reset shouldn't change the iterator */
+    iter_id = H5Ssel_iter_create(sid1, (size_t)1, 0);
+    CHECK(iter_id, H5I_INVALID_HID, "H5Ssel_iter_create");
+    H5E_BEGIN_TRY
+    {
+        ret = H5Ssel_iter_reset(iter_id, sid2);
+    }
+    H5E_END_TRY
+    VERIFY(ret, FAIL, "H5Ssel_iter_reset");
+    ret = H5Ssel_iter_get_seq_list(iter_id, (size_t)1, (size_t)10, &nseq, &nelmts, off, len);
+    CHECK(ret, FAIL, "H5Ssel_iter_get_seq_list");
+    VERIFY(nseq, 1, "H5Ssel_iter_get_seq_list");
+    VERIFY(nelmts, 10, "H5Ssel_iter_get_seq_list");
+
+    ret = H5Ssel_iter_close(iter_id);
+    CHECK(ret, FAIL, "H5Ssel_iter_close");
+    ret = H5Sclose(sid2);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Sclose(sid1);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_sel_iter_unlim() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16384,6 +16443,9 @@ test_select(void H5_ATTR_UNUSED *params)
 
     /* Test selection iterators */
     test_sel_iter();
+
+    /* Test selection iterators with unlimited selections */
+    test_sel_iter_unlim();
 
     /* Test selection intersection with block  */
     test_select_intersect_block();
