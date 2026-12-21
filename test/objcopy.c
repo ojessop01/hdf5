@@ -16678,6 +16678,104 @@ error:
 } /* end test_copy_option */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_copy_dataset_open_filtered
+ *
+ * Purpose:     Copy an open dataset with a filter, while its chunks are in
+ *              the chunk cache.
+ *
+ * Return:      Success:        0
+ *              Failure:        number of errors
+ *
+ *-------------------------------------------------------------------------
+ */
+static int
+test_copy_dataset_open_filtered(hid_t fcpl_src, hid_t fcpl_dst, hid_t src_fapl, hid_t dst_fapl)
+{
+    hid_t   fid_src = H5I_INVALID_HID, fid_dst = H5I_INVALID_HID; /* File IDs */
+    hid_t   sid = H5I_INVALID_HID;                                /* Dataspace ID */
+    hid_t   pid = H5I_INVALID_HID;                                /* Dataset creation property list */
+    hid_t   did = H5I_INVALID_HID, did2 = H5I_INVALID_HID;        /* Dataset IDs */
+    int     buf[1024];                                            /* Buffer for writing data */
+    int     rbuf[1024];                                           /* Buffer for reading data */
+    hsize_t dims[1]  = {1024};                                    /* Dataset dimensions */
+    hsize_t chunk[1] = {256};                                     /* Chunk dimensions */
+    int     i;                                                    /* Local index variable */
+    char    src_filename[NAME_BUF_SIZE];
+    char    dst_filename[NAME_BUF_SIZE];
+
+    TESTING("H5Ocopy(): open dataset with a filter and cached chunks");
+
+    /* Use values that the filter reduces to a few bits */
+    for (i = 0; i < 1024; i++)
+        buf[i] = i % 4;
+
+    h5_fixname(FILENAME[0], src_fapl, src_filename, sizeof src_filename);
+    h5_fixname(FILENAME[1], dst_fapl, dst_filename, sizeof dst_filename);
+    if ((fid_src = H5Fcreate(src_filename, H5F_ACC_TRUNC, fcpl_src, src_fapl)) < 0)
+        TEST_ERROR;
+    if ((fid_dst = H5Fcreate(dst_filename, H5F_ACC_TRUNC, fcpl_dst, dst_fapl)) < 0)
+        TEST_ERROR;
+
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((pid = H5Pcreate(H5P_DATASET_CREATE)) < 0)
+        TEST_ERROR;
+    if (H5Pset_chunk(pid, 1, chunk) < 0)
+        TEST_ERROR;
+    if (H5Pset_scaleoffset(pid, H5Z_SO_INT, H5Z_SO_INT_MINBITS_DEFAULT) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid_src, NAME_DATASET_CHUNKED, H5T_NATIVE_INT, sid, H5P_DEFAULT, pid,
+                          H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf) < 0)
+        TEST_ERROR;
+
+    /* Write the chunks to the file, which also keeps them in the cache of the open dataset */
+    if (H5Dflush(did) < 0)
+        TEST_ERROR;
+
+    /* Copy the dataset with the chunks in the cache of the open dataset */
+    if (H5Ocopy(fid_src, NAME_DATASET_CHUNKED, fid_dst, NAME_DATASET_CHUNKED, H5P_DEFAULT, H5P_DEFAULT) < 0)
+        TEST_ERROR;
+
+    if ((did2 = H5Dopen2(fid_dst, NAME_DATASET_CHUNKED, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dread(did2, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (memcmp(buf, rbuf, sizeof(buf)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(did2) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+    if (H5Pclose(pid) < 0)
+        TEST_ERROR;
+    if (H5Sclose(sid) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid_dst) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid_src) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return 0;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did2);
+        H5Dclose(did);
+        H5Pclose(pid);
+        H5Sclose(sid);
+        H5Fclose(fid_dst);
+        H5Fclose(fid_src);
+    }
+    H5E_END_TRY
+    return 1;
+} /* end test_copy_dataset_open_filtered */
+
+/*-------------------------------------------------------------------------
  * Function:    test_copy_dataset_open
  *
  * Purpose:     To ensure that H5Ocopy() copies data of opened dataset correctly.
@@ -17310,6 +17408,7 @@ main(void)
                                     H5O_COPY_WITHOUT_ATTR_FLAG | H5O_COPY_PRESERVE_NULL_FLAG, true,
                                     "H5Ocopy(): preserve NULL messages");
         nerrors += test_copy_dataset_open(fcpl_src, fcpl_dst, src_fapl, dst_fapl);
+        nerrors += test_copy_dataset_open_filtered(fcpl_src, fcpl_dst, src_fapl, dst_fapl);
 
         /* Tests that do not use attributes and do not need to be tested
          * multiple times for different attribute configurations */

@@ -91,6 +91,11 @@ and virtual view (H5Pset_virtual_view()) settings.
 
 Fixes GitHub issues #6993 and #6994
 
+### Fixed a heap buffer overflow when copying an open dataset with filters
+
+   `H5Ocopy()` wrote past the end of a buffer when copying a dataset with filters while it
+   was open and more than one of its chunks was in the chunk cache.
+
 ### Fixed validation and bounds-checking issues in v2 B-trees
 
    Opening malformed files crashed due to issues such as divide-by-zero, out-of-bounds

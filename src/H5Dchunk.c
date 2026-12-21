@@ -7688,6 +7688,17 @@ H5D__chunk_copy_cb(const H5D_chunk_rec_t *chunk_rec, void *_udata)
             assert(H5_addr_defined(ent->chunk_block.offset));
 
             H5_CHECKED_ASSIGN(nbytes, size_t, shared_fo->layout.u.chunk.size, hsize_t);
+
+            /* The filters may have replaced the buffer with a smaller one for a previous chunk */
+            if (nbytes > udata->buf_size) {
+                void *new_buf; /* New buffer for data */
+
+                if (NULL == (new_buf = H5MM_realloc(udata->buf, nbytes)))
+                    HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, H5_ITER_ERROR,
+                                "memory allocation failed for raw data chunk");
+                udata->buf      = new_buf;
+                udata->buf_size = nbytes;
+            } /* end if */
             H5MM_memcpy(udata->buf, ent->chunk, nbytes);
         }
         else {
