@@ -962,15 +962,13 @@ done:
 herr_t
 H5D__virtual_copy_layout(H5O_layout_t *layout)
 {
-    H5O_storage_virtual_ent_t  *orig_list             = NULL;
-    H5O_storage_virtual_ent_t **orig_not_in_tree_list = NULL;
-    H5O_storage_virtual_t      *virt                  = &layout->storage.u.virt;
-    hid_t                       orig_source_fapl;
-    hid_t                       orig_source_dapl;
-    H5P_genplist_t             *plist;
-    size_t                      i;
-    herr_t                      ret_value = SUCCEED;
-    H5RT_t                     *new_tree  = NULL;
+    H5O_storage_virtual_ent_t *orig_list = NULL;
+    H5O_storage_virtual_t     *virt      = &layout->storage.u.virt;
+    hid_t                      orig_source_fapl;
+    hid_t                      orig_source_dapl;
+    H5P_genplist_t            *plist;
+    size_t                     i;
+    herr_t                     ret_value = SUCCEED;
 
     FUNC_ENTER_PACKAGE
 
@@ -983,16 +981,21 @@ H5D__virtual_copy_layout(H5O_layout_t *layout)
     virt->source_file_hash_table = NULL;
     virt->source_dset_hash_table = NULL;
 
+    /* Reset spatial tree and list of mappings not in the tree. They point to entries in the original list,
+     * and will be built again for the new list when needed for I/O. */
+    virt->tree               = NULL;
+    virt->not_in_tree_list   = NULL;
+    virt->not_in_tree_nused  = 0;
+    virt->not_in_tree_nalloc = 0;
+
     /* Save original entry list and top-level property lists and reset in layout
      * so the originals aren't closed on error */
-    orig_source_fapl       = virt->source_fapl;
-    virt->source_fapl      = -1;
-    orig_source_dapl       = virt->source_dapl;
-    virt->source_dapl      = -1;
-    orig_list              = virt->list;
-    virt->list             = NULL;
-    orig_not_in_tree_list  = virt->not_in_tree_list;
-    virt->not_in_tree_list = NULL;
+    orig_source_fapl  = virt->source_fapl;
+    virt->source_fapl = -1;
+    orig_source_dapl  = virt->source_dapl;
+    virt->source_dapl = -1;
+    orig_list         = virt->list;
+    virt->list        = NULL;
 
     /* Copy entry list */
     if (virt->list_nused > 0) {
@@ -1104,39 +1107,6 @@ H5D__virtual_copy_layout(H5O_layout_t *layout)
         virt->list        = NULL;
         virt->list_nalloc = 0;
     } /* end else */
-
-    /* Copy spatial tree if it exists */
-    if (virt->tree) {
-        if ((new_tree = H5RT_copy(virt->tree)) == NULL)
-            HGOTO_ERROR(H5E_DATASET, H5E_CANTCOPY, FAIL, "unable to copy spatial tree");
-        virt->tree = new_tree;
-
-        /* Copy not_in_tree_list (pointer array) */
-        if (virt->not_in_tree_nused > 0) {
-            assert(orig_not_in_tree_list);
-
-            /* Allocate new pointer array */
-            if ((virt->not_in_tree_list = (H5O_storage_virtual_ent_t **)H5MM_calloc(
-                     virt->not_in_tree_nused * sizeof(H5O_storage_virtual_ent_t *))) == NULL)
-                HGOTO_ERROR(H5E_DATASET, H5E_CANTALLOC, FAIL,
-                            "unable to allocate not_in_tree_list pointer array");
-
-            virt->not_in_tree_nalloc = virt->not_in_tree_nused;
-
-            /* Point to corresponding entries in the new list */
-            for (i = 0; i < virt->not_in_tree_nused; i++) {
-                ptrdiff_t offset = orig_not_in_tree_list[i] - orig_list;  /* Calculate original offset */
-                assert(offset >= 0 && (size_t)offset < virt->list_nused); /* Validate offset */
-                virt->not_in_tree_list[i] = &virt->list[offset];          /* Point to new list entry */
-            }
-        }
-    }
-    else {
-        virt->tree               = NULL;
-        virt->not_in_tree_list   = NULL;
-        virt->not_in_tree_nused  = 0;
-        virt->not_in_tree_nalloc = 0;
-    }
 
     /* Copy property lists */
     if (orig_source_fapl >= 0) {

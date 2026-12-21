@@ -83,6 +83,12 @@ We would like to thank the many HDF5 community members who contributed to this r
 
 ## Library
 
+### Fixed a use-after-free of mappings in copied virtual dataset layouts
+
+   Reading from or writing to a virtual dataset with many mappings could use freed memory
+   if the dataset had been created with the property list returned by
+   `H5Dget_create_plist()` for another virtual dataset, and that dataset was closed.
+
 ### Fixed H5Drefresh() on virtual datasets forgetting printf gap and virtual view
 
 Fixed a bug where calling H5Drefresh() on a virtual dataset in a file opened
