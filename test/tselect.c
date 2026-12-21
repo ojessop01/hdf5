@@ -16192,6 +16192,53 @@ test_select_hyper_serialize_scalar(void)
 
 /****************************************************************
 **
+**  test_sel_iter_offset(): Test iterating over a hyperslab that
+**      covers a whole dimension because of its offset.
+**
+****************************************************************/
+static void
+test_sel_iter_offset(void)
+{
+    hid_t    sid;                                  /* Dataspace ID */
+    hid_t    iter_id;                              /* Selection iterator ID */
+    hsize_t  dims[2]  = {4, 10};                   /* Dataspace dimensions */
+    hsize_t  start[2] = {1, 5}, count[2] = {1, 1}; /* Hyperslab start and count */
+    hsize_t  block[2]  = {2, 10};                  /* Hyperslab block */
+    hssize_t offset[2] = {0, -5};                  /* Selection offset */
+    hsize_t  off[2];                               /* Sequence offsets */
+    size_t   len[2];                               /* Sequence lengths */
+    size_t   nseq, nelmts;                         /* Number of sequences and elements */
+    herr_t   ret;                                  /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing selection iterators with an offset\n"));
+
+    sid = H5Screate_simple(2, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+    ret = H5Sselect_hyperslab(sid, H5S_SELECT_SET, start, NULL, count, block);
+    CHECK(ret, FAIL, "H5Sselect_hyperslab");
+    ret = H5Soffset_simple(sid, offset);
+    CHECK(ret, FAIL, "H5Soffset_simple");
+    VERIFY(H5Sselect_valid(sid), true, "H5Sselect_valid");
+
+    /* The second and third rows are selected, which are contiguous */
+    iter_id = H5Ssel_iter_create(sid, (size_t)1, 0);
+    CHECK(iter_id, H5I_INVALID_HID, "H5Ssel_iter_create");
+    ret = H5Ssel_iter_get_seq_list(iter_id, (size_t)2, (size_t)40, &nseq, &nelmts, off, len);
+    CHECK(ret, FAIL, "H5Ssel_iter_get_seq_list");
+    VERIFY(nseq, 1, "H5Ssel_iter_get_seq_list");
+    VERIFY(nelmts, 20, "H5Ssel_iter_get_seq_list");
+    VERIFY(off[0], 10, "H5Ssel_iter_get_seq_list");
+    VERIFY(len[0], 20, "H5Ssel_iter_get_seq_list");
+
+    ret = H5Ssel_iter_close(iter_id);
+    CHECK(ret, FAIL, "H5Ssel_iter_close");
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+} /* test_sel_iter_offset() */
+
+/****************************************************************
+**
 **  test_select(): Main H5S selection testing routine.
 **
 ****************************************************************/
@@ -16366,6 +16413,9 @@ test_select(void H5_ATTR_UNUSED *params)
     /* Test using selection offset on hyperslab in chunked dataset */
     test_select_hyper_chunk_offset();
     test_select_hyper_chunk_offset2();
+
+    /* Test selection iterators with an offset */
+    test_sel_iter_offset();
 
     /* Test selection bounds with & without offsets */
     test_select_bounds();
