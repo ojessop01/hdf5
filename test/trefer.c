@@ -3871,6 +3871,165 @@ test_reference_perf(void)
 
 /****************************************************************
 **
+**  test_reference_addr_size(): Test old object and region references
+**      in files with different sizes of addresses.
+**
+****************************************************************/
+static void
+test_reference_addr_size(void)
+{
+    typedef struct {
+        int        num;
+        hobj_ref_t ref;
+        double     val;
+    } cmpd_t; /* Compound datatype with a reference */
+
+    const size_t    addr_sizes[2] = {4, 8};
+    hid_t           fid, fcpl, gid, sid, did, tid, oid, reg_sid; /* IDs */
+    hsize_t         dims[1] = {10};                              /* Dataset dimensions */
+    hsize_t         coord[1], start[1], end[1];                  /* Position of region */
+    hobj_ref_t      obj_refs[10];                                /* Object references */
+    hdset_reg_ref_t reg_refs[10];                                /* Region references */
+    cmpd_t          cmpd[10];                                    /* Compound data */
+    char            name[32], name_out[32];                      /* Object names */
+    ssize_t         len;                                         /* Length of name */
+    herr_t          ret;                                         /* Generic return value */
+
+    /* Output message about test being performed */
+    MESSAGE(5, ("Testing old references with different sizes of addresses\n"));
+
+    tid = H5Tcreate(H5T_COMPOUND, sizeof(cmpd_t));
+    CHECK(tid, H5I_INVALID_HID, "H5Tcreate");
+    ret = H5Tinsert(tid, "num", HOFFSET(cmpd_t, num), H5T_NATIVE_INT);
+    CHECK(ret, FAIL, "H5Tinsert");
+    ret = H5Tinsert(tid, "ref", HOFFSET(cmpd_t, ref), H5T_STD_REF_OBJ);
+    CHECK(ret, FAIL, "H5Tinsert");
+    ret = H5Tinsert(tid, "val", HOFFSET(cmpd_t, val), H5T_NATIVE_DOUBLE);
+    CHECK(ret, FAIL, "H5Tinsert");
+    fcpl = H5Pcreate(H5P_FILE_CREATE);
+    CHECK(fcpl, H5I_INVALID_HID, "H5Pcreate");
+    sid = H5Screate_simple(1, dims, NULL);
+    CHECK(sid, H5I_INVALID_HID, "H5Screate_simple");
+
+    for (size_t u = 0; u < 2; u++) {
+        ret = H5Pset_sizes(fcpl, addr_sizes[u], (size_t)8);
+        CHECK(ret, FAIL, "H5Pset_sizes");
+        fid = H5Fcreate(FILE_REF_COMPAT, H5F_ACC_TRUNC, fcpl, H5P_DEFAULT);
+        CHECK(fid, H5I_INVALID_HID, "H5Fcreate");
+
+        /* Create references to different groups, and to different elements of a dataset */
+        did = H5Dcreate2(fid, "data", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        memset(cmpd, 0, sizeof(cmpd));
+        for (int i = 0; i < 10; i++) {
+            snprintf(name, sizeof(name), "/group%d", i);
+            gid = H5Gcreate2(fid, name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            CHECK(gid, H5I_INVALID_HID, "H5Gcreate2");
+            ret = H5Gclose(gid);
+            CHECK(ret, FAIL, "H5Gclose");
+            ret = H5Rcreate(&obj_refs[i], fid, name, H5R_OBJECT, H5I_INVALID_HID);
+            CHECK(ret, FAIL, "H5Rcreate");
+            cmpd[i].num = i;
+            cmpd[i].ref = obj_refs[i];
+            cmpd[i].val = i + 0.5;
+
+            coord[0] = (hsize_t)i;
+            ret      = H5Sselect_elements(sid, H5S_SELECT_SET, (size_t)1, coord);
+            CHECK(ret, FAIL, "H5Sselect_elements");
+            ret = H5Rcreate(&reg_refs[i], fid, "data", H5R_DATASET_REGION, sid);
+            CHECK(ret, FAIL, "H5Rcreate");
+        }
+        ret = H5Sselect_all(sid);
+        CHECK(ret, FAIL, "H5Sselect_all");
+
+        /* Write the references */
+        did = H5Dcreate2(fid, "obj", H5T_STD_REF_OBJ, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+        ret = H5Dwrite(did, H5T_STD_REF_OBJ, H5S_ALL, H5S_ALL, H5P_DEFAULT, obj_refs);
+        CHECK(ret, FAIL, "H5Dwrite");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        did = H5Dcreate2(fid, "reg", H5T_STD_REF_DSETREG, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+        ret = H5Dwrite(did, H5T_STD_REF_DSETREG, H5S_ALL, H5S_ALL, H5P_DEFAULT, reg_refs);
+        CHECK(ret, FAIL, "H5Dwrite");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        did = H5Dcreate2(fid, "cmpd", tid, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dcreate2");
+        ret = H5Dwrite(did, tid, H5S_ALL, H5S_ALL, H5P_DEFAULT, cmpd);
+        CHECK(ret, FAIL, "H5Dwrite");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        ret = H5Fclose(fid);
+        CHECK(ret, FAIL, "H5Fclose");
+
+        /* Read them again */
+        fid = H5Fopen(FILE_REF_COMPAT, H5F_ACC_RDONLY, H5P_DEFAULT);
+        CHECK(fid, H5I_INVALID_HID, "H5Fopen");
+        memset(obj_refs, 0xff, sizeof(obj_refs));
+        memset(reg_refs, 0xff, sizeof(reg_refs));
+        memset(cmpd, 0xff, sizeof(cmpd));
+        did = H5Dopen2(fid, "obj", H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dopen2");
+        ret = H5Dread(did, H5T_STD_REF_OBJ, H5S_ALL, H5S_ALL, H5P_DEFAULT, obj_refs);
+        CHECK(ret, FAIL, "H5Dread");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        did = H5Dopen2(fid, "cmpd", H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dopen2");
+        ret = H5Dread(did, tid, H5S_ALL, H5S_ALL, H5P_DEFAULT, cmpd);
+        CHECK(ret, FAIL, "H5Dread");
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        did = H5Dopen2(fid, "reg", H5P_DEFAULT);
+        CHECK(did, H5I_INVALID_HID, "H5Dopen2");
+        ret = H5Dread(did, H5T_STD_REF_DSETREG, H5S_ALL, H5S_ALL, H5P_DEFAULT, reg_refs);
+        CHECK(ret, FAIL, "H5Dread");
+
+        /* Check where they point to */
+        for (int i = 0; i < 10; i++) {
+            snprintf(name, sizeof(name), "/group%d", i);
+            for (int j = 0; j < 2; j++) {
+                oid = H5Rdereference2(did, H5P_DEFAULT, H5R_OBJECT, j ? &cmpd[i].ref : &obj_refs[i]);
+                CHECK(oid, H5I_INVALID_HID, "H5Rdereference2");
+                len = H5Iget_name(oid, name_out, sizeof(name_out));
+                VERIFY(len, strlen(name), "H5Iget_name");
+                VERIFY_STR(name_out, name, "H5Iget_name");
+                ret = H5Oclose(oid);
+                CHECK(ret, FAIL, "H5Oclose");
+            }
+            VERIFY(cmpd[i].num, i, "H5Dread");
+            if (!H5_DBL_ABS_EQUAL(cmpd[i].val, i + 0.5))
+                TestErrPrintf("%d: wrong value %f read with reference %d\n", __LINE__, cmpd[i].val, i);
+
+            reg_sid = H5Rget_region(did, H5R_DATASET_REGION, &reg_refs[i]);
+            CHECK(reg_sid, H5I_INVALID_HID, "H5Rget_region");
+            ret = H5Sget_select_bounds(reg_sid, start, end);
+            CHECK(ret, FAIL, "H5Sget_select_bounds");
+            VERIFY(start[0], (hsize_t)i, "H5Sget_select_bounds");
+            VERIFY(end[0], (hsize_t)i, "H5Sget_select_bounds");
+            ret = H5Sclose(reg_sid);
+            CHECK(ret, FAIL, "H5Sclose");
+        }
+        ret = H5Dclose(did);
+        CHECK(ret, FAIL, "H5Dclose");
+        ret = H5Fclose(fid);
+        CHECK(ret, FAIL, "H5Fclose");
+    }
+
+    ret = H5Sclose(sid);
+    CHECK(ret, FAIL, "H5Sclose");
+    ret = H5Pclose(fcpl);
+    CHECK(ret, FAIL, "H5Pclose");
+    ret = H5Tclose(tid);
+    CHECK(ret, FAIL, "H5Tclose");
+} /* test_reference_addr_size() */
+
+/****************************************************************
+**
 **  test_reference(): Main H5R reference testing routine.
 **
 ****************************************************************/
@@ -3914,6 +4073,7 @@ test_reference(void H5_ATTR_UNUSED *params)
     test_reference_attr();        /* Test attribute references */
     test_reference_external();    /* Test external references */
     test_reference_compat_conv(); /* Test operations with old types */
+    test_reference_addr_size();   /* Test old types with different sizes of addresses */
 
     test_reference_perf();
 
