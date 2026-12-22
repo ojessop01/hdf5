@@ -4072,6 +4072,10 @@ H5D__refresh(H5D_t *dset, hid_t dset_id)
     if ((H5O_refresh_metadata(&dset->oloc, dset_id)) < 0)
         HGOTO_ERROR(H5E_DATASET, H5E_CANTFLUSH, FAIL, "unable to refresh dataset");
 
+    /* Get the dataset again, since it was closed and re-opened if the file is read-only */
+    if (NULL == (dset = (H5D_t *)H5VL_object_verify(dset_id, H5I_DATASET)))
+        HGOTO_ERROR(H5E_ARGS, H5E_BADTYPE, FAIL, "not a dataset");
+
     /* If the layout is virtual, restore the cached settings */
     if (dset->shared->layout.type == H5D_VIRTUAL) {
         assert(virtual_view != H5D_VDS_ERROR);

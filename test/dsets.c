@@ -22556,6 +22556,79 @@ error:
 } /* end test_cannot_apply() */
 
 /*-------------------------------------------------------------------------
+ * Function:    test_refresh_read_only
+ *
+ * Purpose:     Tests H5Drefresh() for a file that is opened read-only,
+ *              where the dataset is closed and opened again.
+ *
+ * Return:      Success:        0
+ *              Failure:        -1
+ *
+ *-------------------------------------------------------------------------
+ */
+static herr_t
+test_refresh_read_only(hid_t fapl)
+{
+    char    filename[FILENAME_BUF_SIZE];
+    hid_t   fid     = H5I_INVALID_HID; /* File ID */
+    hid_t   sid     = H5I_INVALID_HID; /* Dataspace ID */
+    hid_t   did     = H5I_INVALID_HID; /* Dataset ID */
+    hsize_t dims[1] = {4};
+    int     wbuf[4] = {1, 2, 3, 4};
+    int     rbuf[4] = {0, 0, 0, 0};
+
+    TESTING("H5Drefresh for a file opened read-only");
+
+    h5_fixname(FILENAME[1], fapl, filename, sizeof filename);
+
+    /* Create the dataset */
+    if ((fid = H5Fcreate(filename, H5F_ACC_TRUNC, H5P_DEFAULT, fapl)) < 0)
+        TEST_ERROR;
+    if ((sid = H5Screate_simple(1, dims, NULL)) < 0)
+        TEST_ERROR;
+    if ((did = H5Dcreate2(fid, "dset", H5T_NATIVE_INT, sid, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Dwrite(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, wbuf) < 0)
+        TEST_ERROR;
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+
+    /* Refresh it, and check that it can still be used */
+    if ((fid = H5Fopen(filename, H5F_ACC_RDONLY, fapl)) < 0)
+        TEST_ERROR;
+    if ((did = H5Dopen2(fid, "dset", H5P_DEFAULT)) < 0)
+        TEST_ERROR;
+    if (H5Drefresh(did) < 0)
+        TEST_ERROR;
+    if (H5Dread(did, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, rbuf) < 0)
+        TEST_ERROR;
+    if (memcmp(wbuf, rbuf, sizeof(wbuf)) != 0)
+        TEST_ERROR;
+
+    if (H5Dclose(did) < 0)
+        TEST_ERROR;
+    if (H5Sclose(sid) < 0)
+        TEST_ERROR;
+    if (H5Fclose(fid) < 0)
+        TEST_ERROR;
+
+    PASSED();
+    return SUCCEED;
+
+error:
+    H5E_BEGIN_TRY
+    {
+        H5Dclose(did);
+        H5Sclose(sid);
+        H5Fclose(fid);
+    }
+    H5E_END_TRY
+    return FAIL;
+} /* end test_refresh_read_only() */
+
+/*-------------------------------------------------------------------------
  * Function:    main
  *
  * Purpose:     Tests the dataset interface (H5D)
@@ -22845,6 +22918,8 @@ main(void)
                     nerrors += (test_readonly_chunk_vlen_fill(fapl, true) < 0 ? 1 : 0);
 
                     nerrors += (test_cannot_apply(fapl) < 0 ? 1 : 0);
+
+                    nerrors += (test_refresh_read_only(fapl) < 0 ? 1 : 0);
 
                     if (H5Fclose(file) < 0)
                         goto error;
